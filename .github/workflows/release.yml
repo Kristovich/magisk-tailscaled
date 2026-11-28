@@ -22,10 +22,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Bump version
         if: github.event_name == 'workflow_dispatch' && inputs.bump != 'none'
+        env:
+          REPO_SLUG: ${{ github.repository }}
+          REPO_BRANCH: ${{ github.event.repository.default_branch }}
         run: ./.github/tools/version-bump.sh ${{ inputs.bump }}
 
       - name: Sync version from tag
@@ -60,7 +63,7 @@ jobs:
 
       - name: Create Release
         id: release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.version }}
           name: Magisk Tailscaled ${{ steps.version.outputs.version }}
@@ -74,23 +77,21 @@ jobs:
             - **Magisk-Tailscaled-${{ steps.version.outputs.version }}-full.zip** - Complete package (includes all binaries)
             
             ## Download Stats
-            ![GitHub Downloads](https://img.shields.io/github/downloads/anasfanani/Magisk-Tailscaled/${{ steps.version.outputs.version }}/Magisk-Tailscaled-${{ steps.version.outputs.version }}.zip?style=flat&logo=docusign&logoColor=green&label=Lightweight)
-            ![GitHub Downloads](https://img.shields.io/github/downloads/anasfanani/Magisk-Tailscaled/${{ steps.version.outputs.version }}/Magisk-Tailscaled-${{ steps.version.outputs.version }}-full.zip?style=flat&logo=docusign&logoColor=green&label=Full%20Package)
+            ![GitHub Downloads](https://img.shields.io/github/downloads/${{ github.repository }}/${{ steps.version.outputs.version }}/Magisk-Tailscaled-${{ steps.version.outputs.version }}.zip?style=flat&logo=docusign&logoColor=green&label=Lightweight)
+            ![GitHub Downloads](https://img.shields.io/github/downloads/${{ github.repository }}/${{ steps.version.outputs.version }}/Magisk-Tailscaled-${{ steps.version.outputs.version }}-full.zip?style=flat&logo=docusign&logoColor=green&label=Full%20Package)
 
       - name: Update JSON with release URLs
         env:
           ASSETS: ${{ steps.release.outputs.assets }}
         run: |
-          ZIP_URL=$(echo '${{ steps.release.outputs.assets }}' | jq -r '.[] | select(.name | endswith(".zip") and (contains("-full") | not)) | .browser_download_url')
-          for json_file in update.json update-arm.json update-arm64.json; do
-            jq --arg url "$ZIP_URL" '.zipUrl = $url' "$json_file" > "${json_file}.tmp" && mv "${json_file}.tmp" "$json_file"
-          done
+          ZIP_URL=$(printf '%s' "$ASSETS" | jq -r '.[] | select(.name | endswith(".zip") and (contains("-full") | not)) | .browser_download_url')
+          jq --arg url "$ZIP_URL" '.zipUrl = $url' update.json > update.json.tmp && mv update.json.tmp update.json
 
       - name: Commit changes
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add module.prop update*.json CHANGELOG.md
+          git add module.prop update.json CHANGELOG.md
           if git diff --staged --quiet; then
             echo "No changes to commit"
           else

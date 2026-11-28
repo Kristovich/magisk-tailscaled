@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Tailscaled</title>
+  <link rel="stylesheet" href="https://mui.kernelsu.org/internal/insets.css">
+  <link rel="stylesheet" href="css/fonts.css">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar" id="topbar">
+      <h1>Tailscaled</h1>
+      <span class="chip" id="daemonChip" data-tone="busy" role="status"><span class="dot"></span><span class="lbl">Checking</span></span>
+    </header>
+
+    <main>
+      <section class="view on" id="v-status" aria-label="Status">
+        <div id="pass"></div>
+        <div id="alertSlot"></div>
+        <h2 class="sec">Quick settings</h2>
+        <div class="list" id="quick"></div>
+      </section>
+
+      <section class="view" id="v-peers" aria-label="Peers">
+        <h2 class="sec" id="peersTitle">Peers</h2>
+        <div class="filters" id="peerFilters" role="group" aria-label="Filter peers">
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="online" aria-pressed="false">Online</button>
+          <button type="button" data-filter="exit" aria-pressed="false">Exit nodes</button>
+          <button type="button" data-filter="offline" aria-pressed="false">Offline</button>
+        </div>
+        <div class="board">
+          <div class="bh" aria-hidden="true"><span>Peer</span><span>Address</span><span>Status</span></div>
+          <div id="peerRows" role="list"></div>
+          <div class="empty" id="peerEmpty" hidden></div>
+        </div>
+      </section>
+
+      <section class="view" id="v-exit" aria-label="Exit node">
+        <h2 class="sec">Exit node</h2>
+        <p class="hint">Send this phone's internet traffic through another device on your tailnet.</p>
+        <div class="list" id="exitList" role="radiogroup" aria-label="Exit node"></div>
+        <h2 class="sec">While using an exit node</h2>
+        <div class="list" id="exitOpts"></div>
+      </section>
+
+      <section class="view" id="v-settings" aria-label="Settings">
+        <h2 class="sec">Account</h2>
+        <div class="list" id="acct"></div>
+        <div class="stub-acts" id="acctActs"></div>
+
+        <h2 class="sec">This device</h2>
+        <div id="device"></div>
+
+        <h2 class="sec">Daemon</h2>
+        <div class="list" id="daemon"></div>
+
+        <h2 class="sec">Diagnostics</h2>
+        <div class="list" id="diag"></div>
+        <div id="netcheckOut"></div>
+
+        <h2 class="sec">About</h2>
+        <div class="list" id="about"></div>
+        <p class="foot" id="foot"></p>
+      </section>
+
+      <section class="view" id="v-logs" aria-label="Logs">
+        <div class="subhead">
+          <button class="iconbtn" type="button" data-act="back" aria-label="Back to settings" id="logsBack"></button>
+          <h1>Logs</h1>
+          <button class="iconbtn" type="button" data-act="logs-refresh" aria-label="Reload log" id="logsReload"></button>
+        </div>
+        <div class="seg-ctl" role="group" aria-label="Which log">
+          <button type="button" data-log="daemon" aria-pressed="true">Daemon</button>
+          <button type="button" data-log="service" aria-pressed="false">Service</button>
+        </div>
+        <p class="hint" id="logHint" style="margin-top:12px"></p>
+        <pre class="out" id="logOut" tabindex="0"></pre>
+      </section>
+    </main>
+  </div>
+
+  <nav class="nav" aria-label="Sections">
+    <div class="nav-in" id="nav"></div>
+  </nav>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2 id="cfTitle"></h2>
+      <p id="cfBody"></p>
+      <div class="acts">
+        <button class="btn sm" value="cancel">Cancel</button>
+        <button class="btn sm primary" value="ok" id="cfOk"></button>
+      </div>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

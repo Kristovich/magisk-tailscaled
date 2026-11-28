@@ -10,8 +10,11 @@ export TS_MOD_PROP="${TS_MOD_DIR}/module.prop"
 # Set tailscale directory variables
 TS_DIR="/data/adb/tailscale"
 
+# Start-on-boot flag: when this file exists, start.sh does not start tailscaled at boot.
+export TS_AUTOSTART_DISABLED_FILE="${TS_DIR}/autostart.disabled"
+
 # Set path environment for busybox & other.
-export PATH="${TS_DIR}/bin:${TS_DIR}/scripts:/data/adb/magisk:/data/adb/ksu/bin:$PATH:/system/bin:${TS_MOD_DIR}/system/bin"
+export PATH="${TS_DIR}/bin:${TS_DIR}/scripts:/data/adb/magisk:/data/adb/ksu/bin:/data/adb/ap/bin:$PATH:/system/bin:${TS_MOD_DIR}/system/bin"
 export HOME="/data/adb/tailscale/" # Because tailscaled will write log to $HOME
 
 # Set tailscaled & tailscale configuration
@@ -23,17 +26,60 @@ export TS_RUN_DIR="${TS_DIR}/run"
 # Set tailscaled log variables
 export TS_LOG_FILE="${TS_RUN_DIR}/tailscaled.log"
 export TS_RUN_LOG_FILE="${TS_RUN_DIR}/runs.log"
+[ -d "${TS_RUN_DIR}" ] || mkdir -p "${TS_RUN_DIR}" 2>/dev/null || true
+
+# Locate busybox (Magisk / KernelSU / APatch / PATH). Empty when there is none, in which case
+# the system (toybox) commands are used instead.
+TS_BUSYBOX=""
+for _ts_bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox; do
+  if [ -x "${_ts_bb}" ]; then
+    TS_BUSYBOX="${_ts_bb}"
+    break
+  fi
+done
+if [ -z "${TS_BUSYBOX}" ] && command -v busybox >/dev/null 2>&1; then
+  TS_BUSYBOX="$(command -v busybox)"
+fi
+unset _ts_bb
+export TS_BUSYBOX
+
+# bb <applet> [args...]: run a busybox applet when busybox exists, otherwise the system command
+# of the same name. Callers must only use options that busybox and toybox both understand.
+bb() {
+  if [ -n "${TS_BUSYBOX}" ]; then
+    "${TS_BUSYBOX}" "$@"
+  else
+    "$@"
+  fi
+}
+
+# has_cmd <applet>: true when `bb <applet>` can run.
+has_cmd() {
+  if [ -n "${TS_BUSYBOX}" ] && "${TS_BUSYBOX}" --list 2>/dev/null | grep -qx "$1"; then
+    return 0
+  fi
+  command -v "$1" >/dev/null 2>&1
+}
 
 # Take the current time
 CURRENT_TIME=$(date +"%I:%M %P")
 
-# Coloring
-normal="\033[0m"
-orange="\033[1;38;5;208m"
-red="\033[1;31m"
-green="\033[1;32m"
-yellow="\033[1;33m"
-blue="\033[1;34m"
+# Coloring, only when stdout is a terminal (WebUI / log files must never get ANSI codes).
+if [ -t 1 ]; then
+  normal="\033[0m"
+  orange="\033[1;38;5;208m"
+  red="\033[1;31m"
+  green="\033[1;32m"
+  yellow="\033[1;33m"
+  blue="\033[1;34m"
+else
+  normal=""
+  orange=""
+  red=""
+  green=""
+  yellow=""
+  blue=""
+fi
 
 # Logs function
 log() {
@@ -48,18 +94,12 @@ log() {
   esac
   # Add messages to time and parameters
   message="${CURRENT_TIME} [$1]: $2"
-  if [ -z "$color" ]; then
-    echo "${CURRENT_TIME} [Debug]: $1 $2" >>${TS_RUN_LOG_FILE} 2>&1
-    return
-  fi
   if [ -t 1 ]; then
     # Prints messages to the console
     echo "${color}${message}${normal}"
-    echo "${message}" >>${TS_RUN_LOG_FILE} 2>&1
-  else
-    # Print messages to a log file
-    echo "${message}" >>${TS_RUN_LOG_FILE} 2>&1
   fi
+  # Always append to the service log file
+  echo "${message}" >>"${TS_RUN_LOG_FILE}" 2>/dev/null || true
 }
 
 [ -n "${DEBUG:-}" ] && set -u && set -x && PS4='+ ${0##*/}:${LINENO}: ' || true

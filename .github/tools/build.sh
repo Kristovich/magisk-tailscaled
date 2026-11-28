@@ -31,12 +31,31 @@ for ARCH in arm arm64; do
   curl -#L "$URL" -o "$BIN_DIR/jq-$ARCH"
 done
 
+# The WebUI ships in the module zip; refuse to build a release without it.
+if [ ! -f webroot/index.html ]; then
+  echo "error: webroot/index.html is missing, the module zip must contain the WebUI" >&2
+  exit 1
+fi
+
+# Files that never go into the module zip. update*.json only (webroot/config.json must ship).
+EXCLUDES=(
+  "*.git*" "dist/*" "build/*" "*.zip" "update*.json" "*.md" ".shellcheckrc"
+  "dev/*" "docs/*" ".impeccable/*" "PRODUCT.md" "DESIGN.md"
+  "node_modules/*" "*/node_modules/*"
+)
+
 echo ""
 echo "Creating zip without binaries..."
-zip -9 -r "${DIST_DIR}/Magisk-Tailscaled-${VERSION}.zip" . -x "*.git*" "dist/*" "*.zip" "*.json" "*.md" "${BIN_DIR}/*" ".shellcheckrc" >/dev/null
+zip -9 -r "${DIST_DIR}/Magisk-Tailscaled-${VERSION}.zip" . -x "${EXCLUDES[@]}" "${BIN_DIR}/*" >/dev/null
 
 echo "Creating zip with binaries..."
-zip -9 -r "${DIST_DIR}/Magisk-Tailscaled-${VERSION}-full.zip" . -x "*.git*" "dist/*" "*.zip" "*.json" "*.md" ".shellcheckrc" >/dev/null
+zip -9 -r "${DIST_DIR}/Magisk-Tailscaled-${VERSION}-full.zip" . -x "${EXCLUDES[@]}" >/dev/null
+
+for z in "${DIST_DIR}/Magisk-Tailscaled-${VERSION}.zip" "${DIST_DIR}/Magisk-Tailscaled-${VERSION}-full.zip"; do
+  for required in module.prop customize.sh action.sh webroot/index.html tailscale/scripts/webui.sh; do
+    unzip -l "$z" "$required" >/dev/null || { echo "error: $required missing from $z" >&2; exit 1; }
+  done
+done
 
 rm -f "$BIN_DIR"/*
 

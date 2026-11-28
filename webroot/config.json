@@ -1,0 +1,12 @@
+{
+  "modId": "magisk-tailscaled",
+  "title": "Tailscaled",
+  "icon": "icon.png",
+  "windowResize": true,
+  "backHandler": true,
+  "exitConfirm": false,
+  "pullToRefresh": false,
+  "historyFallback": false,
+  "autoStatusBarsStyle": true,
+  "killShellWhenBackground": true
+}

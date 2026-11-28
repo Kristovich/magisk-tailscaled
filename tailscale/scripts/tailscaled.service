@@ -52,7 +52,7 @@ program(){
   log_file="${logdir}/${program_name}.log"
   pid_file="${logdir}/${program_name}.pid"
   is_running(){
-    if PID=$(busybox pgrep -f "${command}"); then
+    if PID=$(bb pgrep -f "^${command}"); then
       log Info "✔ ${program_name} service is running with PID: ${PID}."
       return 0
     fi
@@ -60,39 +60,42 @@ program(){
   }
   start(){
     log Info "Starting ${program_name} service."
-    if is_running; then return 0; fi 
+    if is_running; then return 0; fi
     if ! command -v "$program_name" > /dev/null 2>&1; then log Error "program not found: ${program_name}"; return 1; fi
     [ -f "${log_file}" ] && mv "${log_file}" "${log_file}.bak" # log for old output
-    if [ ! -z "${pre_up}" ];then $pre_up  2>&1; fi
-    # shellcheck disable=SC2086
-    nohup $command > "${logdir}/${program_name}.log" 2>&1 &
-    PID=$!
-    # log Debug "Command: ${command}"
-    sleep 3 # waiting for program really started
-    PID_INFO=$(ps -p $PID -o pid,stime | grep $PID)
-    if [ -n "$PID_INFO" ]; then
+    if [ -n "${pre_up}" ];then $pre_up  2>&1; fi
+    # Detach into its own session when setsid exists, so the daemon survives the caller
+    # (adb shell, WebUI exec) going away.
+    if command -v setsid >/dev/null 2>&1; then
       # shellcheck disable=SC2086
-      set -- $PID_INFO
-      pid=$1
-      stime=$2
-      log Info "✔ ${program_name} service success running with PID: ${pid}, Start time: $stime."
-      echo "$pid" > "${pid_file}"
-      if [ ! -z "${post_up}" ];then ${post_up} 2>&1; fi
+      nohup setsid $command > "${log_file}" 2>&1 < /dev/null &
+    else
+      # shellcheck disable=SC2086
+      nohup $command > "${log_file}" 2>&1 < /dev/null &
+    fi
+    sleep 3 # waiting for program really started
+    # Look the daemon up by command line: $! may be a wrapper (nohup/setsid) that already exited.
+    PID=$(bb pgrep -f "^${command}" | head -n 1 || true)
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+      stime=$(ps -o stime= -p "$PID" 2>/dev/null | tail -n 1 | tr -d " \n" || true)
+      log Info "✔ ${program_name} service success running with PID: ${PID}, Start time: ${stime:-unknown}."
+      echo "$PID" > "${pid_file}"
+      if [ -n "${post_up}" ];then ${post_up} 2>&1; fi
       return 0
     else
-      log Error "No process with PID $PID found."
+      log Error "${program_name} exited right after start, see ${log_file}."
       return 1
     fi
   }
   stop(){
     log Info "Stopping ${program_name} service."
-    if PID=$(busybox pgrep -f "${command}"); then
-      if [ ! -z "${pre_down}" ];then $pre_down  2>&1; fi
-      # Use `busybox pkill` to kill the binary with signal 15, otherwise use `killall`.
-      if busybox pkill -f -15 -e "${command}" >/dev/null 2>&1; then
-        : # Do nothing if busybox pkill is successful
+    if PID=$(bb pgrep -f "^${command}"); then
+      if [ -n "${pre_down}" ];then $pre_down  2>&1; fi
+      # Use pkill to kill the binary with signal 15, otherwise use `killall`.
+      if bb pkill -15 -f "^${command}" >/dev/null 2>&1; then
+        : # Do nothing if pkill is successful
       else
-        busybox killall "${program_name}" >/dev/null 2>&1 || busybox kill -15 "$PID" >/dev/null 2>&1
+        bb killall "${program_name}" >/dev/null 2>&1 || kill -15 "$PID" >/dev/null 2>&1 || true
       fi
     else
       log Info "✘ ${program_name} service is not running."
@@ -100,33 +103,31 @@ program(){
       return 0
     fi
     sleep 3 # wait the binary has stopped properly
-    if ! busybox pgrep -f "${command}" >/dev/null 2>&1; then
+    if ! bb pgrep -f "^${command}" >/dev/null 2>&1; then
       log Info "✘ ${program_name} shutting down, service is stopped."
       log Info "✘ ${program_name} disconnected."
-      if [ ! -z "${post_down}" ];then $post_down  2>&1; fi
+      if [ -n "${post_down}" ];then $post_down  2>&1; fi
       [ -t 1 ] && echo "${yellow}--------------------------------------------${normal}"
       return 0
     else
       log Warning "⚠️ ${program_name} Not stopped; may still be shutting down or failed to shut down."
       # try forcing it to shut down.
       log Warning "⚠️ try forcing it to shut down."
-      # Use `busybox pkill` to kill the binary with signal 9, otherwise use `killall`.
-      if busybox pkill -9 "${command}"; then
-        : # Do nothing if busybox pkill is successful
+      # Use pkill to kill the binary with signal 9, otherwise use `killall`.
+      if bb pkill -9 -f "^${command}" >/dev/null 2>&1; then
+        : # Do nothing if pkill is successful
       else
-        if command -v killall >/dev/null 2>&1; then
-          killall -9 "${program_name}" >/dev/null 2>&1 || true
-        else
-          pkill -9 "${program_name}" >/dev/null 2>&1 || true
-        fi
+        bb killall -9 "${program_name}" >/dev/null 2>&1 || true
       fi
       sleep 2
-      if ! busybox pgrep -f "${command}" >/dev/null 2>&1; then
+      if ! bb pgrep -f "^${command}" >/dev/null 2>&1; then
         log Info "✔ done, you can sleep peacefully."
-        if [ ! -z "${post_down}" ];then post_down  2>&1; fi
+        if [ -n "${post_down}" ];then $post_down  2>&1; fi
         [ -t 1 ] && echo "${yellow}--------------------------------------------${normal}"
         return 0
       fi
+      log Error "✘ ${program_name} is still running after SIGKILL."
+      return 1
     fi
   }
   restart(){
@@ -143,9 +144,11 @@ _tailscaled(){
   logdir="${TS_DIR}/run"
   command="${TS_DAEMON_CMD}"
   tailscaled_up(){
+    [ -f "$TS_MOD_PROP" ] || return 0
     sed -Ei "s/^description=(\[.*][[:space:]]*)?/description=[ ⏲ $CURRENT_TIME | ✔ tailscaled service is running!!! ] /g" "$TS_MOD_PROP"
   }
   tailscaled_down(){
+    [ -f "$TS_MOD_PROP" ] || return 0
     sed -Ei "s/^description=(\[.*][[:space:]]*)?/description=[ ⏲ $CURRENT_TIME | ✘ tailscaled shutting down, service is stopped !!! ] /g" "$TS_MOD_PROP"
   }
   pre_up=""
@@ -195,6 +198,12 @@ status_tailscaled(){
   echo ""
   if _tailscaled status >/dev/null 2>&1; then
       printf "  ${blue}Daemon: ${green}%s${normal}" "running"
+      if ! command -v jq >/dev/null 2>&1; then
+        # Detailed view needs jq; fall back to the plain CLI output.
+        printf "\n\n"
+        timeout 10 tailscale status || true
+        return 0
+      fi
       ts_status=$(timeout 10 tailscale status --json 2>/dev/null || echo '{}')
       ts_status_backend="$(echo "$ts_status" | jq -r .BackendState)"
       if [ "$ts_status_backend" != "Running" ]; then
@@ -343,10 +352,14 @@ status_tailscaled(){
 _log(){
   case "$1" in
     service)
-      busybox less -F~ "${TS_RUN_LOG_FILE}"
+      if [ -t 1 ] && has_cmd less; then
+        bb less -F~ "${TS_RUN_LOG_FILE}"
+      else
+        cat "${TS_RUN_LOG_FILE}"
+      fi
       ;;
     daemon)
-      busybox tail -q -n +1 -F "${TS_LOG_FILE}"
+      bb tail -n +1 -F "${TS_LOG_FILE}"
       ;;
     *)
       usage log
@@ -398,6 +411,10 @@ usage(){
     fi
 }
 
+_fold(){
+    if has_cmd fold; then bb fold -sw70; else cat; fi
+}
+
 help(){
     show_all="${1}"
     
@@ -445,7 +462,7 @@ EOF
                 if [ "$show_all" = "all" ]; then
                     desc="${line#\# @desc }"
                     first=true
-                    echo "$desc" | busybox fold -sw70 | while IFS= read -r dline; do
+                    echo "$desc" | _fold | while IFS= read -r dline; do
                         if [ "$first" = true ]; then
                             printf "    ${yellow}↳${normal} %s\n" "$dline"
                             first=false
@@ -484,7 +501,7 @@ case "$1" in
   *)
     if [ -n "$1" ]; then
       echo "${yellow}${scripts_name} ${orange}$1 ${red}not found${normal}, run ${yellow}${scripts_name} help${normal} for all commands"
-      return
+      exit 1
     fi
     usage
     ;;

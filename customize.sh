@@ -9,12 +9,21 @@
 	set
 } || true
 
+# wget with TLS verification only. These downloads become root binaries, so an unverified
+# retry is never made; a device whose wget cannot verify TLS should use the full zip,
+# which bundles the binaries.
+wget_tls() {
+	wget "$@" && return 0
+	ui_print "! TLS-verified download failed. Install the full zip, which bundles the binaries." >&2
+	return 1
+}
+
 # Github download helper
 gh_download() {
 	REPO=$1
 	MATCH=$2
 	DOWNLOAD_URL=$(
-		wget --no-check-certificate --timeout=10 -qO- "https://api.github.com/repos/${REPO}/releases/latest" |
+		wget_tls --timeout=10 -qO- "https://api.github.com/repos/${REPO}/releases/latest" |
 			grep "browser_download_url" |
 			grep "${MATCH}" |
 			sed 's/.*"browser_download_url": "\([^"]*\)".*/\1/' ||
@@ -26,7 +35,7 @@ gh_download() {
 	fi
 	FILENAME=$(basename "$DOWNLOAD_URL")
 	ui_print "- Downloading $FILENAME..."
-	wget --no-check-certificate --timeout=100 -qO "$TMPDIR/$FILENAME" "$DOWNLOAD_URL" || {
+	wget_tls --timeout=100 -qO "$TMPDIR/$FILENAME" "$DOWNLOAD_URL" || {
 		ui_print "! Download timeout or failed"
 		return 1
 	}
@@ -67,17 +76,30 @@ if [ -d "$TS_DIR" ]; then
 	PROP_FILE="$(echo "$MODPATH" | sed 's/_update//')/module.prop"
 	[ ! -f "$PROP_FILE" ] && PROP_FILE="$MODPATH/module.prop"
 	versionCode=$(grep '^versionCode=' "$PROP_FILE" | cut -d= -f2)
+	versionCode=${versionCode:-unknown}
 	# shellcheck disable=SC2154
 	rm -rf "$TS_DIR/backups/$versionCode/" && mkdir -p "$TS_DIR/backups/$versionCode/"
 	for p in "$TS_DIR"/*; do
 		case "$(basename "$p")" in
-		ssh | certs | backups | tailscaled.state) ;;
+		ssh | certs | backups | tailscaled.state | autostart.disabled) ;;
 		*)
 			mv -f -- "$p" "$TS_DIR/backups/$versionCode/"
 			;;
 		esac
 	done
 fi
+
+# Abort after putting the previous install back, so a failed upgrade leaves a working one.
+restore_abort() {
+	if [ -n "${versionCode:-}" ] && [ -d "$TS_DIR/backups/$versionCode" ]; then
+		rm -rf "$TS_BIN_DIR"
+		for p in "$TS_DIR/backups/$versionCode"/*; do
+			[ -e "$p" ] && mv -f -- "$p" "$TS_DIR/"
+		done
+		ui_print "- Restored the previous install"
+	fi
+	abort "$1"
+}
 
 mkdir -p "$TS_BIN_DIR"
 unzip -qqjo "$ZIPFILE" "tailscale/bin/*-$ARCH" -d "$TS_BIN_DIR" 2>/dev/null || true
@@ -86,13 +108,13 @@ for f in "$TS_BIN_DIR"/*-"$ARCH"; do
 done
 
 [ -f "$TS_BIN_DIR/tailscaled" ] || {
-	gh_download "anasfanani/tailscale-android-cli" "tailscale_.*_${ARCH}\.tgz" || abort "error: Unable to download."
-	tar -xzf "$TMPDIR/$FILENAME" -C $TS_BIN_DIR || abort "error: Unable extract archive."
+	gh_download "anasfanani/tailscale-android-cli" "tailscale_.*_${ARCH}\.tgz" || restore_abort "error: Unable to download."
+	tar -xzf "$TMPDIR/$FILENAME" -C "$TS_BIN_DIR" || restore_abort "error: Unable to extract archive."
 }
 
 [ -f "$TS_BIN_DIR/jq" ] || {
-	gh_download "theshoqanebi/jq-build-for-android" "jq-${F_ARCH}-linux-android" || abort "error: Unable to download."
-	mv -f "$TMPDIR/$FILENAME" "$TS_BIN_DIR/jq" || abort "error: Unable to move file."
+	gh_download "theshoqanebi/jq-build-for-android" "jq-${F_ARCH}-linux-android" || restore_abort "error: Unable to download."
+	mv -f "$TMPDIR/$FILENAME" "$TS_BIN_DIR/jq" || restore_abort "error: Unable to move file."
 }
 
 ui_print "- Extracting files..."
@@ -111,6 +133,16 @@ set_perm_recursive "$TS_BIN_DIR/" 0 0 0755 0755 "u:object_r:system_file:s0"
 set_perm_recursive "$TS_SCRIPTS_DIR/" 0 0 0755 0755 "u:object_r:system_file:s0"
 set_perm_recursive "$MODPATH/system/bin/" 0 0 0755 0755 "u:object_r:system_file:s0"
 set_perm "$MODPATH/service.sh" 0 0 0755 "u:object_r:system_file:s0"
+[ -f "$MODPATH/action.sh" ] && set_perm "$MODPATH/action.sh" 0 0 0755 "u:object_r:system_file:s0"
+if [ -d "$MODPATH/webroot" ]; then
+	if [ "$KSU" = true ] || [ "$APATCH" = true ]; then
+		: # KernelSU / APatch set webroot permissions and SELinux context themselves
+	else
+		set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
+	fi
+else
+	ui_print "! webroot/ missing from the zip, the WebUI will not be available"
+fi
 
 if [ ! -f "$SERVICE_DIR/tailscaled_service.sh" ]; then
 	# offer to move module scripts to general scripts

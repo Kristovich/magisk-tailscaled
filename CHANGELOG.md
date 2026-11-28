@@ -1,3 +1,31 @@
+## v2.1.0.0
+
+First release of the [Kristovich/magisk-tailscaled](https://github.com/Kristovich/magisk-tailscaled) fork.
+
+### New
+- WebUI (WebUI X / KernelSU) for managing tailscaled: login (incl. custom login server / auth key), connect/disconnect, exit node, `tailscale set` switches, hostname, peers, ping, netcheck, logs, daemon control.
+- `scripts/webui.sh`: the root backend used by the WebUI (JSON output, no jq dependency, validated arguments). See `docs/webui-api.md`.
+- Start-on-boot switch: `/data/adb/tailscale/autostart.disabled` makes `start.sh` skip starting tailscaled at boot; kept across upgrades.
+- `action.sh`: the manager's Action button opens the WebUI in WebUI X Portable / MMRL, or prints daemon status, backend state and Tailscale IPv4.
+
+### Fixes
+- `tailscaled.service`: the forced-kill path called `post_down` instead of `$post_down`; `pkill -9` was missing `-f`, so it never matched and always fell through to `killall`; `stop` reported success when the daemon survived SIGKILL; a daemon that died right after start aborted the script under `set -e` before the error was logged; `post_up`/`post_down` failed when module.prop was missing; an unknown command used `return` at top level.
+- Process matching is anchored (`pgrep -f "^tailscaled …"`), so shells whose command line merely mentions the daemon command are no longer matched or killed.
+- The daemon is started with `setsid` (when available), so it survives the calling shell (WebUI exec / adb) exiting.
+- `start.sh`: `return` at top level replaced with `exit`; the service log was truncated *after* the boot messages were written (the version/start lines were lost); quoted paths.
+- No ANSI colour codes when stdout is not a terminal.
+- Works without busybox: falls back to toybox `pgrep`/`pkill`/`killall`/`awk`/`tail`, and `cat` for `less`/`fold`; the inotify watcher uses toybox `inotifyd` or is skipped with a log message. busybox from Magisk / KernelSU / APatch is still preferred when present.
+- `tailscaled.service status` falls back to plain `tailscale status` when jq is missing.
+- Installer: downloads are TLS-verified only (no `--no-check-certificate` fallback, since they become root binaries); if a download fails the previous install is restored before aborting. Devices whose wget cannot verify TLS should use the full zip. webroot/ permissions set on Magisk (KernelSU/APatch manage their own).
+- A sign-in left pending or failed before a reboot is forgotten at boot and on logout.
+
+### Packaging
+- Module author `anasfanani, Kristovich`; update checks, release zips and changelog now point at the fork (`main` branch).
+- Single `update.json` (removed `update-arm.json`, `update-arm64.json`).
+- Release zip includes `webroot/` (incl. `webroot/config.json`) and `action.sh`; excludes dev/docs/design files. The build fails if the WebUI is missing.
+- GitHub Actions: `actions/checkout@v7`, `softprops/action-gh-release@v3`.
+- README rewritten for v2 (kernel TUN mode, current paths and commands) and the WebUI.
+
 ## v2.0.0.1
 
 - 429e1b0 build: fix version bump and add pre-release for build version

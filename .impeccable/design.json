@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-27T00:00:00Z",
+  "title": "Design System: Tailscaled WebUI",
+  "extensions": {
+    "colorMeta": {
+      "alert": { "role": "primary", "displayName": "Alert Yellow", "canonical": "#ffd400", "tonalRamp": ["#332a00", "#665500", "#998000", "#ccaa00", "#ffd400", "#ffdf4d", "#ffeb99", "#fff7cc"] },
+      "ink": { "role": "neutral", "displayName": "Ink", "canonical": "#0b0d10", "tonalRamp": ["#0b0d10", "#1c2127", "#2f353c", "#50565e", "#6b7178", "#a3a9b1", "#cfd3d8", "#eef0f2"] },
+      "slate": { "role": "neutral", "displayName": "Slate", "canonical": "#1c2127", "tonalRamp": ["#0b0d10", "#14181d", "#1c2127", "#2a3038", "#3d444c", "#50565e", "#6b7178", "#a3a9b1"] },
+      "steel": { "role": "neutral", "displayName": "Steel", "canonical": "#6b7178", "tonalRamp": ["#1c2127", "#2f353c", "#50565e", "#6b7178", "#858b92", "#a3a9b1", "#cfd3d8", "#e6e8eb"] },
+      "panel": { "role": "neutral", "displayName": "Panel Grey", "canonical": "#e6e8eb", "tonalRamp": ["#50565e", "#6b7178", "#a3a9b1", "#cfd3d8", "#e6e8eb", "#f3f4f6", "#fbfbfc", "#ffffff"] },
+      "paper": { "role": "neutral", "displayName": "Paper", "canonical": "#ffffff", "tonalRamp": ["#a3a9b1", "#cfd3d8", "#e6e8eb", "#f3f4f6", "#fbfbfc", "#fdfdfe", "#fefefe", "#ffffff"] },
+      "signal-on": { "role": "secondary", "displayName": "Signal Green", "canonical": "#1f9d55", "tonalRamp": ["#06210f", "#0d4223", "#146339", "#1f9d55", "#3fb874", "#74cf9b", "#aee5c5", "#e1f6ea"] },
+      "danger": { "role": "secondary", "displayName": "Fault Red", "canonical": "#b3261e", "tonalRamp": ["#2d0907", "#561410", "#7f1c16", "#b3261e", "#d5574f", "#e8908a", "#ffb4ab", "#fde3e0"] }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "App and sub-page titles in the top bar." },
+      "route-code": { "displayName": "Route Code", "purpose": "FROM/TO values on the boarding pass; the largest type." },
+      "section": { "displayName": "Section", "purpose": "Headings above lists." },
+      "button": { "displayName": "Button / Badge", "purpose": "Uppercase condensed action and state text." },
+      "label": { "displayName": "Label", "purpose": "Field labels, board column heads, definition terms." },
+      "body": { "displayName": "Body", "purpose": "Prose and inputs." },
+      "item-title": { "displayName": "Item Title", "purpose": "List row titles." },
+      "data": { "displayName": "Data", "purpose": "Addresses and keys in narrow Martian Mono." }
+    },
+    "shadows": [
+      { "name": "pass-lift", "value": "0 1px 0 rgba(11,13,16,0.06), 0 8px 24px -12px rgba(11,13,16,0.35)", "purpose": "The boarding pass only (dark: 0 10px 30px -14px #000)." },
+      { "name": "focus-halo", "value": "0 0 0 3px color-mix(in srgb, var(--focus) 35%, transparent)", "purpose": "Text input focus." },
+      { "name": "toast-lift", "value": "0 6px 20px -8px rgba(0,0,0,0.5)", "purpose": "Toast fallback." }
+    ],
+    "motion": [
+      { "name": "ease", "value": "cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "All state transitions." },
+      { "name": "view-in", "value": "200ms fade + 6px rise", "purpose": "View switch." },
+      { "name": "rerank-flip", "value": "220ms cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "Peer rows travel to their new rank; lit rows held until viewed plus 6s." },
+      { "name": "switch-settle", "value": "180-200ms var(--ease)", "purpose": "Switch knob and fill." },
+      { "name": "press", "value": "120ms scale(0.98)", "purpose": "Button active." }
+    ],
+    "breakpoints": [
+      { "name": "column-max", "value": "560px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Go Button",
+      "kind": "button",
+      "refersTo": "button-go",
+      "description": "Primary launch action (Connect); the only yellow-filled control.",
+      "html": "<button class=\"ds-btn ds-go\">Connect</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border:1.5px solid #0b0d10;border-radius:10px;background:transparent;color:#0b0d10;font:600 17px/1 'Barlow Condensed',system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase;transition:background 160ms,transform 120ms}.ds-go{background:#ffd400;color:#0b0d10}.ds-btn:active{transform:scale(.98)}.ds-btn:focus-visible{outline:2px solid #0b0d10;outline-offset:2px}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ink-filled standard action.",
+      "html": "<button class=\"ds-btn ds-primary\">Log in</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;border:1.5px solid #0b0d10;border-radius:10px;background:transparent;color:#0b0d10;font:600 17px/1 'Barlow Condensed',system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase}.ds-primary{background:#0b0d10;color:#fff}.ds-btn:active{transform:scale(.98)}.ds-btn:focus-visible{outline:2px solid #0b0d10;outline-offset:2px}"
+    },
+    {
+      "name": "State Badge",
+      "kind": "chip",
+      "refersTo": "state-badge",
+      "description": "Pass status; ink by default, yellow for attention states, outline when muted.",
+      "html": "<span class=\"ds-badge\">Connected</span> <span class=\"ds-badge ds-alert\">Sign in</span>",
+      "css": ".ds-badge{display:inline-block;padding:7px 10px;border-radius:6px;background:#0b0d10;color:#fff;font:600 14px/1 'Barlow Condensed',system-ui,sans-serif;letter-spacing:.05em;text-transform:uppercase}.ds-alert{background:#ffd400;color:#0b0d10}"
+    },
+    {
+      "name": "Boarding Pass",
+      "kind": "card",
+      "refersTo": "boarding-pass",
+      "description": "This node's identity: tailnet, route, segments, perforation.",
+      "html": "<div class=\"ds-pass\"><div class=\"ds-head\"><span>my-tailnet.ts.net</span><span class=\"ds-st\">Connected</span></div><div class=\"ds-route\"><div><span class=\"ds-l\">From</span><span class=\"ds-c\">PIXEL</span></div><div style=\"text-align:right\"><span class=\"ds-l\">To</span><span class=\"ds-c\">TAILNET</span></div></div><div class=\"ds-perf\"></div></div>",
+      "css": ".ds-pass{background:#fbfbfc;color:#0b0d10;border-radius:10px;box-shadow:0 1px 0 rgba(11,13,16,.06),0 8px 24px -12px rgba(11,13,16,.35);font-family:Barlow,system-ui,sans-serif;max-width:360px}.ds-head{display:flex;justify-content:space-between;align-items:center;padding:16px 18px 12px;border-bottom:1px solid #d3d7dc;font:600 17px/1.1 'Barlow Condensed',system-ui,sans-serif}.ds-st{padding:7px 10px;border-radius:6px;background:#0b0d10;color:#fff;font-size:14px;text-transform:uppercase;letter-spacing:.05em}.ds-route{display:grid;grid-template-columns:1fr 1fr;padding:16px 18px 14px}.ds-l{display:block;font:600 13px/1 'Barlow Condensed',system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#50565e}.ds-c{display:block;margin-top:6px;font:700 36px/.95 'Barlow Condensed',system-ui,sans-serif}.ds-perf{border-top:2px dashed #d3d7dc;margin:0 14px 16px}"
+    },
+    {
+      "name": "Peer Row (lit)",
+      "kind": "custom",
+      "refersTo": "board-row-lit",
+      "description": "Gate board row held lit in alert yellow with Now X over was Y.",
+      "html": "<div class=\"ds-board\"><div class=\"ds-row\"><span class=\"ds-host\">pixel-8<small>android</small></span><span class=\"ds-addr\">100.64.0.12</span><span class=\"ds-stat\"><b class=\"ds-now\">Now Direct</b><small>was Relay</small></span></div><div class=\"ds-row ds-plain\"><span class=\"ds-host\">nas<small>linux</small></span><span class=\"ds-addr\">100.64.0.3</span><span class=\"ds-stat\">Relay<small>fra</small></span></div></div>",
+      "css": ".ds-board{background:#fff;border-radius:10px;overflow:hidden;color:#0b0d10;max-width:380px}.ds-row{display:grid;grid-template-columns:1.5fr 1.05fr .8fr;gap:10px;align-items:center;min-height:56px;padding:8px 14px;background:#ffd400;color:#0b0d10}.ds-plain{background:#fff;border-top:1px solid #cfd3d8}.ds-host{font:600 18px/1.15 'Barlow Condensed',system-ui,sans-serif}.ds-host small,.ds-stat small{display:block;font:400 13px/1.3 Barlow,system-ui,sans-serif}.ds-addr{font:500 14px/1.2 'Martian Mono',ui-monospace,monospace;font-stretch:75%}.ds-stat{text-align:right;font:600 15px/1.1 'Barlow Condensed',system-ui,sans-serif;text-transform:uppercase;letter-spacing:.05em}.ds-now{display:inline-block;padding:5px 8px;border-radius:4px;background:#0b0d10;color:#ffd400}"
+    },
+    {
+      "name": "Switch",
+      "kind": "custom",
+      "refersTo": "switch",
+      "description": "Ink on paper when on; steel outline when off. Never yellow.",
+      "html": "<button class=\"ds-sw\" role=\"switch\" aria-checked=\"true\"></button> <button class=\"ds-sw\" role=\"switch\" aria-checked=\"false\"></button>",
+      "css": ".ds-sw{position:relative;width:52px;height:32px;padding:0;border:2px solid #6b7178;border-radius:16px;background:transparent;transition:background 180ms}.ds-sw::after{content:'';position:absolute;top:6px;left:6px;width:16px;height:16px;border-radius:50%;background:#6b7178;transition:transform 200ms,width 200ms,height 200ms,top 200ms}.ds-sw[aria-checked=true]{background:#0b0d10;border-color:#0b0d10}.ds-sw[aria-checked=true]::after{top:2px;width:24px;height:24px;background:#fff;transform:translateX(20px)}.ds-sw:focus-visible{outline:2px solid #0b0d10;outline-offset:2px}"
+    },
+    {
+      "name": "Bottom Navigation",
+      "kind": "nav",
+      "refersTo": "nav-bar",
+      "description": "Ink bar, four tabs, white underline on the active tab, yellow change badge.",
+      "html": "<nav class=\"ds-nav\"><button aria-current=\"page\"><span class=\"ds-lbl\">Status</span></button><button><span class=\"ds-lbl\">Peers</span></button></nav>",
+      "css": ".ds-nav{display:grid;grid-template-columns:repeat(2,1fr);height:68px;background:#0b0d10;max-width:300px}.ds-nav button{border:0;background:none;color:#c9ced4;font:600 13px/1 'Barlow Condensed',system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase}.ds-lbl{position:relative;display:inline-block;padding-bottom:7px}.ds-lbl::after{content:'';position:absolute;left:0;right:0;bottom:0;height:3px;background:#fff;transform:scaleX(0);transition:transform 200ms}.ds-nav button[aria-current=page]{color:#fff}.ds-nav button[aria-current=page] .ds-lbl::after{transform:none}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "48px field with steel border; focus gains ink border and halo.",
+      "html": "<input class=\"ds-input\" placeholder=\"100.x.y.z or hostname\">",
+      "css": ".ds-input{width:100%;min-height:48px;padding:0 14px;border:1.5px solid #6b7178;border-radius:10px;background:#fff;color:#0b0d10;font:400 16px Barlow,system-ui,sans-serif}.ds-input:focus{outline:none;border-color:#0b0d10;box-shadow:0 0 0 3px rgba(11,13,16,.35)}.ds-input::placeholder{color:#50565e}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Gate Board",
+    "overview": "This phone holds a boarding pass for its route across the tailnet, and its peers are a live departures board. The system is built from airport and rail signage: ink-black ground, white stock, one industrial yellow, condensed capitals for anything you read at a glance, a condensed mono for addresses. State is stated in the largest type on the pass, never tucked into a card subtitle.",
+    "keyCharacteristics": [
+      "Ink, white, steel, and one reserved yellow.",
+      "Condensed uppercase labels, condensed display values, narrow tabular mono for data.",
+      "Hairline rules and 1.5px ink outlines instead of tinted fills and shadows.",
+      "Square-ish 6-10px corners; switches, radios and dots stay round.",
+      "Change is announced by position and color: rows rerank and light up."
+    ],
+    "rules": [
+      { "name": "The Change Rule", "body": "Yellow means something changed or something goes. If nothing changed and nothing is being launched, it is not yellow.", "section": "colors" },
+      { "name": "The Ink Switch Rule", "body": "Switches and the selected exit row are ink on paper (paper on ink in dark), never yellow; the only yellow inside them is the small radio dot.", "section": "colors" },
+      { "name": "The Stock Stays Light Rule", "body": "The boarding pass is light paper stock in dark mode too.", "section": "colors" },
+      { "name": "The Two-Voice Rule", "body": "Condensed capitals label and announce; the body face explains; mono carries only machine data.", "section": "typography" },
+      { "name": "The One Lift Rule", "body": "The pass is the only resting surface that casts a shadow.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep alert yellow for a changed row, the change dot/badge, a primary go action, and the active-choice radio dot.",
+      "Do draw controls with a 1.5px ink outline and 10px corners; badges and chips with 6px.",
+      "Do put state in the biggest type (condensed 700) and machine data in narrow mono.",
+      "Do keep the pass light stock in both schemes; invert only the surrounding ground.",
+      "Do make row columns fixed so reranking moves rows, not layout."
+    ],
+    "donts": [
+      "Don't make a Material-style settings list where state hides in a card subtitle.",
+      "Don't color switches yellow; they are ink on paper.",
+      "Don't cast shadows from lists, board rows or buttons; only the pass lifts.",
+      "Don't use a pill for the active tab; it is an underline bar.",
+      "Don't set prose in mono or addresses in the body face."
+    ]
+  }
+}

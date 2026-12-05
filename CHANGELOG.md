@@ -1,3 +1,12 @@
+## Unreleased
+
+### New
+- WebUI: Serve tab. Share a local port, address, file or folder with the tailnet over HTTP or HTTPS (optionally under a path), or forward raw TCP; list, copy and stop what's shared. Uses `tailscale serve --bg`, so it survives daemon restarts and reboots. HTTPS needs certificates from the control server (not available on Headscale); the page says so instead of failing silently.
+- `webui.sh serve status|add|remove|reset` (see `docs/webui-api.md`).
+- WebUI: Shared folders (Taildrive) on the Serve tab. Share a folder under a name, see the WebDAV address other devices open, rename, stop sharing. Without the `drive:share` node attribute the page shows the policy snippet to add.
+- Taildrive works on Android: tailscaled starts its file server through `sudo`, which the module now provides on the daemon's PATH only (`scripts/taildrive-sudo`). It accepts nothing but that call and runs the server as root in a private mount namespace whose root holds only the shared folders, `/system`, `/apex`, `/linkerconfig`, four device nodes and the binary, so symlinks inside a share can't reach the rest of the phone. Stopping the daemon also stops a leftover file server.
+- `webui.sh drive share|unshare|rename` (see `docs/webui-api.md`).
+
 ## v2.1.0.0
 
 First release of the [Kristovich/magisk-tailscaled](https://github.com/Kristovich/magisk-tailscaled) fork.

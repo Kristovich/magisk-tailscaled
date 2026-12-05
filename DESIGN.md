@@ -234,11 +234,17 @@ Head row (tailnet name, state badge), FROM to TO route in Route Code type with a
 ### Gate board (peer rows)
 Column heads in Label type over a 1.5px ink rule; rows 56px min on three fixed columns: host (condensed 18px 600 with small body subline), address (mono), status (condensed uppercase with small subline). Offline rows dim to Quiet Text. A lit row fills Alert Yellow with ink text and carries a "Now X" tag over "was Y". Tapping expands a definition list of details and actions.
 
+### Serve board (shared services)
+The gate board's two-column variant: a 64px gate column with the tailnet port in condensed 26px 700 over its protocol in Label type, then the address in mono with a body subline naming the target ("Proxy to", "Files from", "Forwards to"). Tapping expands to a short note or By IP row plus Copy address and Stop serving. Funnel-exposed entries carry a small Alert Yellow "Public" tag.
+
+### Shared folders board
+Below the Serve form on the same tab, under its own section heading. Rows use a 28px leading folder icon in secondary text, the share name in condensed 18px 600 and the folder path in condensed mono 13px beneath. Expanding shows the WebDAV address as a key/value row (84px label column), a one-line how-to note, an inline rename field with a Rename button, then Copy address and Stop sharing. "Share a folder" follows as a form block (folder path, share name with the folder's own name as placeholder, a live "Opens at" preview). When the tailnet withholds `drive:share`, the form and its heading are replaced by a form block holding the policy snippet in an ink code panel that scrolls sideways instead of wrapping, with Copy snippet (and Edit policy on Tailscale's own control server).
+
 ### Lists and switches
 Rows of 64px with title, description, and trailing control. Switch: 52x32, steel outline and small steel knob when off; ink fill with a 24px white knob when on (paper fill, ink knob in dark). Selected exit row: ink fill (inverted text), Alert radio dot.
 
 ### Navigation
-Fixed bottom bar, ink ground, four equal tabs with a 24px icon over a 13px condensed label. Active tab is white with a 3px white underline bar scaling in over 200ms. A 9px alert dot badges the Peers tab while changes are unseen.
+Fixed bottom bar, ink ground, five equal tabs (Status, Peers, Exit node, Serve, Settings) with a 24px icon over a 13px condensed label. Active tab is white with a 3px white underline bar scaling in over 200ms. A 9px alert dot badges the Peers tab while changes are unseen.
 
 ### Inputs, filters, segmented control
 Inputs: 48px, 1.5px steel border, 10px radius, focus swaps the border to text color and adds the halo. Filters and segmented control: ink outline, pressed state inverts to text-on-background fill.

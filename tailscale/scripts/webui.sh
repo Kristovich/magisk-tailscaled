@@ -426,6 +426,166 @@ cmd_open() {
   if [ "$rc" = 0 ]; then reply true "$out"; else reply false "$out"; fi
 }
 
+# serve status | add --proto=P --port=N [--path=/x] --target=T | remove --proto=P --port=N [--path=/x] | reset
+# Only background (--bg) serve config is managed; it persists in tailscaled's state.
+cmd_serve() {
+  sub=$1
+  [ $# -gt 0 ] && shift
+  case "$sub" in
+    status)
+      if [ -z "$(daemon_pid)" ]; then
+        printf '{"ok":false,"config":null,"output":%s}\n' "$(json_str "tailscaled is not running")"
+        return 0
+      fi
+      cfg=$(tmo 5 tailscale serve status --json </dev/null 2>&1)
+      rc=$?
+      case "$cfg" in
+        '{'*'}') printf '{"ok":true,"config":%s}\n' "$cfg" ;;
+        *)
+          [ "$rc" = 0 ] && [ -z "$cfg" ] && { printf '{"ok":true,"config":{}}\n'; return 0; }
+          printf '{"ok":false,"config":null,"output":%s}\n' "$(json_str "$cfg")"
+          ;;
+      esac
+      return 0
+      ;;
+    reset)
+      run_ts 10 serve reset
+      return 0
+      ;;
+    add | remove) ;;
+    *)
+      reply false "usage: serve status|add|remove|reset"
+      return 0
+      ;;
+  esac
+
+  proto="" port="" path="" target=""
+  for a in "$@"; do
+    case "$a" in
+      --proto=*) proto=${a#*=} ;;
+      --port=*) port=${a#*=} ;;
+      --path=*) path=${a#*=} ;;
+      --target=*) target=${a#*=} ;;
+      *)
+        reply false "flag not allowed"
+        return 0
+        ;;
+    esac
+  done
+  case "$proto" in
+    http | https | tcp | tls-terminated-tcp) ;;
+    *)
+      reply false "invalid --proto (http, https, tcp or tls-terminated-tcp)"
+      return 0
+      ;;
+  esac
+  if ! is_uint "$port" || [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+    reply false "invalid --port (1-65535)"
+    return 0
+  fi
+  if [ -n "$path" ]; then
+    case "$proto" in
+      http | https) ;;
+      *)
+        reply false "--path only applies to http and https"
+        return 0
+        ;;
+    esac
+    if ! one_line "$path" || ! printf '%s' "$path" | grep -q '^/[A-Za-z0-9._~/-]*$'; then
+      reply false "invalid --path (letters, digits and . _ ~ / - after a leading /)"
+      return 0
+    fi
+  fi
+  set -- --bg "--$proto=$port"
+  [ -n "$path" ] && [ "$path" != / ] && set -- "$@" "--set-path=$path"
+  if [ "$sub" = remove ]; then
+    run_ts 15 serve "$@" off
+    return 0
+  fi
+
+  # target: a port, host:port, URL (http, https, https+insecure, tcp), or an absolute path.
+  case "$target" in
+    '' | -* | off | reset | status)
+      reply false "invalid --target"
+      return 0
+      ;;
+  esac
+  if ! one_line "$target" || ! printf '%s' "$target" | grep -q '^[A-Za-z0-9._~/:+@%=-]*$'; then
+    reply false "invalid --target"
+    return 0
+  fi
+  if [ -z "$(daemon_pid)" ]; then
+    reply false "tailscaled is not running"
+    return 0
+  fi
+  # HTTPS on a tailnet without certificates either fails (headscale: 501), waits for an admin to
+  # enable it, or prints an enable link and exits 0 without serving. Confirm the port is in the
+  # config before reporting success; the CLI output (with any link) goes back to the page.
+  out=$(tmo 20 tailscale serve "$@" "$target" </dev/null 2>&1)
+  rc=$?
+  [ "$rc" = 124 ] && out="${out:+$out
+}timed out after 20s"
+  if [ "$rc" = 0 ] && tmo 5 tailscale serve status --json </dev/null 2>/dev/null | grep -q "\"$port\""; then
+    reply true "$out"
+  else
+    reply false "$out"
+  fi
+}
+
+# drive_name NAME: tailscale's share-name rules (drive.NormalizeShareName): trimmed, lowercased,
+# then only a-z 0-9 _ ( ) and space. Prints the normalized name or fails.
+drive_name() {
+  one_line "$1" || return 1
+  _n=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  [ -n "$_n" ] || return 1
+  printf '%s' "$_n" | grep -q '^[a-z0-9_() ]*$' || return 1
+  printf '%s' "$_n"
+}
+
+# drive share <name> <path> | unshare <name> | rename <old> <new>
+# Shares live in prefs.DriveShares (see `state`). Serving needs the drive:share node attribute;
+# the file server runs jailed (scripts/taildrive-sudo).
+cmd_drive() {
+  sub=$1
+  [ $# -gt 0 ] && shift
+  case "$sub:$#" in
+    share:2 | rename:2 | unshare:1) ;;
+    *)
+      reply false "usage: drive share <name> <path> | unshare <name> | rename <old> <new>"
+      return 0
+      ;;
+  esac
+  if ! name=$(drive_name "$1"); then
+    reply false "invalid share name (letters, digits, spaces, _ ( and ))"
+    return 0
+  fi
+  case "$sub" in
+    unshare)
+      run_ts 10 drive unshare "$name"
+      ;;
+    rename)
+      if ! new=$(drive_name "$2"); then
+        reply false "invalid new name (letters, digits, spaces, _ ( and ))"
+        return 0
+      fi
+      run_ts 10 drive rename "$name" "$new"
+      ;;
+    share)
+      path=$2
+      if ! one_line "$path"; then
+        reply false "invalid path"
+        return 0
+      fi
+      case "$path" in
+        /) reply false "refusing to share the whole filesystem" ; return 0 ;;
+        /*) ;;
+        *) reply false "path must be absolute (start with /)" ; return 0 ;;
+      esac
+      run_ts 10 drive share "$name" "$path"
+      ;;
+  esac
+}
+
 usage() {
   cat <<'EOF'
 usage: webui.sh <command> [args]
@@ -438,6 +598,10 @@ usage: webui.sh <command> [args]
   ping <host> | netcheck                  text
   log daemon|service [lines]              text
   open <http(s)-url>                      JSON
+  serve status                            JSON  {"ok","config":<tailscale serve status --json>}
+  serve add --proto=P --port=N [--path=/x] --target=T     JSON
+  serve remove --proto=P --port=N [--path=/x] | serve reset  JSON
+  drive share <name> <path> | unshare <name> | rename <old> <new>  JSON
 See docs/webui-api.md.
 EOF
 }
@@ -464,6 +628,8 @@ case "$cmd" in
   netcheck) cmd_netcheck ;;
   log) cmd_log "$@" ;;
   open) cmd_open "$@" ;;
+  serve) cmd_serve "$@" ;;
+  drive) cmd_drive "$@" ;;
   help | -h | --help) usage ;;
   *)
     printf '{"ok":false,"output":%s}\n' "$(json_str "unknown command: $cmd")"

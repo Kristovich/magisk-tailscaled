@@ -22,6 +22,9 @@ const S = {
   login: { started: 0, opened: "" },
   ping: new Map(), // peer id -> text
   netcheck: "",
+  serve: { cfg: null, err: "", loaded: false }, // last `webui.sh serve status`
+  sv: { proto: "", open: new Set(), err: "" }, // serve form + expanded rows
+  dv: { open: new Set(), err: "", rn: new Map() }, // shared folders: expanded rows, form error, typed renames
   refreshing: false,
 };
 
@@ -48,6 +51,7 @@ async function refresh() {
   } else {
     S.err = r?.output || "The backend returned nothing.";
   }
+  if (S.tab === "serve") await loadServe();
   render();
 }
 
@@ -81,7 +85,7 @@ document.addEventListener("visibilitychange", () => {
 
 /* ---------------- actions ---------------- */
 
-async function act(key, fn, { ok, quiet } = {}) {
+async function act(key, fn, { ok, quiet, quietErr } = {}) {
   if (S.busy.has(key)) return;
   S.busy.add(key);
   render();
@@ -91,7 +95,7 @@ async function act(key, fn, { ok, quiet } = {}) {
   } finally {
     S.busy.delete(key);
   }
-  if (r && r.ok === false) toast(r.output ? firstLine(r.output) : "That didn't work.");
+  if (r && r.ok === false && !quietErr) toast(r.output ? firstLine(r.output) : "That didn't work.");
   else if (ok && !quiet) toast(ok);
   await refresh();
   return r;
@@ -218,6 +222,7 @@ function render() {
   if (S.tab === "status") renderStatus();
   if (S.tab === "peers") renderPeers();
   if (S.tab === "exit") renderExit();
+  if (S.tab === "serve") renderServe();
   if (S.tab === "settings") renderSettings();
   autoOpen();
 }
@@ -243,6 +248,7 @@ const TABS = [
   ["status", "Status", "pass"],
   ["peers", "Peers", "board"],
   ["exit", "Exit node", "exit"],
+  ["serve", "Serve", "serve"],
   ["settings", "Settings", "sliders"],
 ];
 function renderNav() {
@@ -575,6 +581,394 @@ function renderExit() {
   $("#exitOpts").innerHTML = switchItem("lan", p, mode);
 }
 
+/* ----- serve ----- */
+
+async function loadServe() {
+  if (!running()) {
+    S.serve = { cfg: null, err: "", loaded: true };
+    return;
+  }
+  const r = await call(["serve", "status"], { timeoutMs: 15000 });
+  S.serve = r.ok ? { cfg: r.config || {}, err: "", loaded: true } : { cfg: S.serve.cfg, err: r.output || "Couldn't read the serve config.", loaded: true };
+}
+
+const httpsReady = () => !!(st()?.CertDomains?.length || self()?.CapMap?.https !== undefined);
+const selfDNS = () => self()?.DNSName?.replace(/\.$/, "") || "";
+
+/** Flatten a ServeConfig into one row per (port, path). */
+function serveEntries(cfg) {
+  const out = [];
+  if (!cfg) return out;
+  const web = cfg.Web || {};
+  for (const [port, h] of Object.entries(cfg.TCP || {})) {
+    if (h.HTTPS || h.HTTP) {
+      const proto = h.HTTPS ? "https" : "http";
+      const hostport = Object.keys(web).find((hp) => hp.endsWith(`:${port}`));
+      const host = hostport ? hostport.replace(/:\d+$/, "") : selfDNS();
+      const portPart = (proto === "https" && port === "443") || (proto === "http" && port === "80") ? "" : `:${port}`;
+      for (const [path, hd] of Object.entries(web[hostport]?.Handlers || {})) {
+        const [kind, verb, target] = hd.Proxy ? ["Proxy to", "proxies to", hd.Proxy.replace(/^http:\/\/(127\.0\.0\.1|localhost)(?=:)/, "localhost")] : hd.Path ? ["Files from", "serves files from", hd.Path] : hd.Text ? ["Text", "serves the text", hd.Text] : ["Handler", "is in use", ""];
+        out.push({ key: `${proto}:${port}${path}`, proto, port, path, url: `${proto}://${host}${portPart}${path}`, kind, verb, target, funnel: !!cfg.AllowFunnel?.[hostport] });
+      }
+    } else if (h.TCPForward) {
+      out.push({ key: `tcp:${port}`, proto: h.TerminateTLS ? "tls-terminated-tcp" : "tcp", port, path: "", url: `${selfDNS()}:${port}`, kind: "Forwards to", verb: "forwards to", target: h.TCPForward, funnel: false });
+    }
+  }
+  return out.sort((a, b) => a.port - b.port || a.path.localeCompare(b.path));
+}
+
+const PROTO_LABEL = { https: "HTTPS", http: "HTTP", tcp: "TCP", "tls-terminated-tcp": "TLS" };
+
+function renderServe() {
+  const mode = passState();
+  const live = mode === "running";
+  const list = live ? serveEntries(S.serve.cfg) : [];
+  $("#serveTitle").innerHTML = `Serve <small>${live && S.serve.cfg ? (list.length ? `${list.length} shared` : "") : ""}</small>`;
+
+  const empty = $("#serveEmpty");
+  if (!live) {
+    empty.hidden = false;
+    empty.innerHTML = `<b>Not connected</b>Connect on the Status tab to share services from this phone.`;
+  } else if (!S.serve.loaded) {
+    empty.hidden = false;
+    empty.innerHTML = `<b>Reading serve config</b>`;
+  } else if (S.serve.err && !S.serve.cfg) {
+    empty.hidden = false;
+    empty.innerHTML = `<b>Couldn't read the serve config</b>${esc(firstLine(S.serve.err))}`;
+  } else if (!list.length) {
+    empty.hidden = false;
+    empty.innerHTML = `<b>Nothing shared yet</b>Pick a local port or folder below and it gets an address on your tailnet.`;
+  } else empty.hidden = true;
+
+  for (const k of S.sv.open) if (!list.some((e) => e.key === k)) S.sv.open.delete(k);
+  reconcile($("#serveRows"), list, (e) => e.key, serveRow, updateServeRow);
+
+  $("#serveAll").innerHTML = list.length > 1
+    ? `<div class="sv-all"><button class="btn sm danger" type="button" data-act="serve-reset"${S.busy.has("serve-reset") ? ' aria-busy="true" disabled' : ""}>Stop serving everything</button></div>` : "";
+
+  renderServeForm(live);
+  renderDrive(live);
+}
+
+function serveRow() {
+  const el = document.createElement("div");
+  el.className = "br";
+  el.setAttribute("role", "listitem");
+  return el;
+}
+
+function updateServeRow(el, e) {
+  const open = S.sv.open.has(e.key);
+  const busy = S.busy.has(`serve-rm:${e.key}`);
+  const sig = JSON.stringify([e, open, busy]);
+  if (el._sig === sig) return;
+  el._sig = sig;
+  const ip4 = F.v4(self()?.TailscaleIPs);
+  const tcp = e.proto.includes("tcp");
+  const alt = tcp && ip4 ? `${ip4}:${e.port}` : "";
+  el.innerHTML = `<button class="sv-row br-main" type="button" data-serve="${esc(e.key)}" aria-expanded="${open}">
+      <span class="gate">${esc(e.port)}<small>${PROTO_LABEL[e.proto]}</small></span>
+      <span class="where"><span class="u">${esc(e.url)}</span><small>${esc(e.kind)} ${esc(e.target)}${e.funnel ? `<span class="pub">Public</span>` : ""}</small></span>
+    </button>
+    ${open ? `<div class="br-detail">
+      ${tcp ? (alt ? `<dl class="kv sv-kv"><dt>By IP</dt><dd class="mono">${esc(alt)}</dd></dl>` : "") : `<p class="sv-note">Open it by this name. Websites are matched by name, so the bare IP address gets a 404.</p>`}
+      ${e.funnel ? `<p class="sv-note">Funnel is on: anyone on the internet can reach this address. Turn it off with <span class="mono">tailscale funnel</span>.</p>` : ""}
+      <div class="acts">
+        <button class="btn sm" type="button" data-copy="${esc(e.url)}" data-copy-label="address">${icon("copy", "sm")}Copy address</button>
+        <button class="btn sm danger" type="button" data-act="serve-rm" data-key="${esc(e.key)}"${busy ? ' aria-busy="true" disabled' : ""}>Stop serving</button>
+      </div>
+    </div>` : ""}`;
+}
+
+const SV_HELP = {
+  https: (ready) => ready ? `Served over HTTPS with a certificate for ${selfDNS() || "this phone"}.` : "Needs HTTPS certificates, which this tailnet hasn't turned on. Enable HTTPS in the admin console, or use HTTP.",
+  http: () => "Plain HTTP. Traffic is still encrypted end to end inside the tailnet.",
+  tcp: () => "Forward raw TCP, for SSH, databases or anything that isn't a website.",
+};
+const SV_DEFAULT_PORT = { https: "443", http: "80", tcp: "" };
+
+function renderServeForm(live) {
+  const form = $("#serveForm");
+  const ready = httpsReady();
+  if (!S.sv.proto) S.sv.proto = ready ? "https" : "http";
+  const proto = S.sv.proto;
+  const web = proto !== "tcp";
+  if (!form.childElementCount) {
+    form.innerHTML = `
+      <div class="seg-ctl" role="group" aria-label="Protocol">
+        <button type="button" data-svproto="https" aria-pressed="false">HTTPS</button>
+        <button type="button" data-svproto="http" aria-pressed="false">HTTP</button>
+        <button type="button" data-svproto="tcp" aria-pressed="false">TCP</button>
+      </div>
+      <span class="d sv-help" id="svHelp"></span>
+      <div class="sv-grid">
+        <label class="fld"><span class="flab">Tailnet port</span><input class="input mono" id="svPort" data-field="svport" inputmode="numeric" autocomplete="off" maxlength="5"></label>
+        <label class="fld" id="svPathF"><span class="flab">Path</span><input class="input mono" id="svPath" data-field="svpath" placeholder="/" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      </div>
+      <label class="fld"><span class="flab">Local service</span><input class="input mono" id="svTarget" data-field="svtarget" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <span class="d" id="svTargetD"></span>
+      <p class="sv-preview" id="svPreview" aria-live="polite"></p>
+      <button class="btn primary go block" type="button" data-act="serve-add">Start serving</button>`;
+  }
+  for (const b of form.querySelectorAll("[data-svproto]")) b.setAttribute("aria-pressed", String(b.dataset.svproto === proto));
+  $("#svHelp").textContent = SV_HELP[proto](ready);
+  $("#svPathF").hidden = !web;
+  const port = $("#svPort");
+  if (!port.dataset.dirty && document.activeElement !== port) port.value = SV_DEFAULT_PORT[proto];
+  port.placeholder = web ? SV_DEFAULT_PORT[proto] : "2222";
+  $("#svTarget").placeholder = web ? "8080" : "localhost:22";
+  $("#svTargetD").textContent = web
+    ? "A local port (8080), an address (localhost:3000), a URL, or the full path of a file or folder."
+    : "A local port or host:port, like 22 or localhost:5432.";
+  updateServePreview();
+  const busy = S.busy.has("serve-add");
+  for (const el of form.querySelectorAll("button, input")) el.disabled = !live || (busy && el.tagName === "BUTTON");
+  const go = form.querySelector('[data-act="serve-add"]');
+  go.toggleAttribute("aria-busy", busy);
+  form.setAttribute("aria-disabled", String(!live));
+
+  const err = S.sv.err;
+  const url = err && (err.match(/https:\/\/\S+/) || [])[0];
+  $("#serveErr").innerHTML = err
+    ? `<div class="alert" role="alert"><span class="glyph">${icon("alert")}</span><div class="msg"><b>Couldn't start serving</b><span>${esc(serveErrText(err))}</span></div>${url ? `<div class="act"><button class="btn sm" type="button" data-act="serve-open" data-url="${esc(url)}">Open</button></div>` : ""}</div>`
+    : "";
+}
+
+function updateServePreview() {
+  const el = $("#svPreview");
+  if (!el) return;
+  const proto = S.sv.proto;
+  const port = ($("#svPort")?.value || "").trim();
+  const path = normPath($("#svPath")?.value || "");
+  const host = selfDNS();
+  if (!host || !/^\d{1,5}$/.test(port)) { el.textContent = ""; return; }
+  const def = (proto === "https" && port === "443") || (proto === "http" && port === "80");
+  const addr = proto === "tcp" ? `${host}:${port}` : `${proto}://${host}${def ? "" : `:${port}`}${path || "/"}`;
+  el.innerHTML = `Reachable at <span class="mono">${esc(addr)}</span>`;
+}
+document.addEventListener("input", (e) => {
+  if (e.target.id?.startsWith("sv")) { S.sv.err = ""; $("#serveErr").innerHTML = ""; updateServePreview(); }
+});
+
+const normPath = (p) => {
+  p = p.trim();
+  if (!p || p === "/") return "";
+  return p.startsWith("/") ? p : `/${p}`;
+};
+
+function serveErrText(out) {
+  const lines = String(out).split("\n").map((l) => l.trim()).filter((l) => l && !/^try `tailscale/.test(l));
+  const all = lines.join(" ");
+  if (/501 Not Implemented/.test(all)) return "This control server doesn't issue HTTPS certificates. Use HTTP instead; tailnet traffic is encrypted either way.";
+  let m = all.match(/already serving web on (\d+)/);
+  if (m) return `Port ${m[1]} already serves a website. Pick another port, or stop that one first.`;
+  m = all.match(/already serving TCP on (\d+)/i);
+  if (m) return `Port ${m[1]} already forwards TCP. Pick another port, or stop that one first.`;
+  if (/invalid path/.test(all)) return "tailscaled can't open that file or folder. Check the full path. For shared storage, try /data/media/0/… if /sdcard/… fails.";
+  if (/https:\/\//.test(all) && /HTTPS|certificate/i.test(all)) return "HTTPS certificates aren't enabled for this tailnet yet. Open the link to turn them on, then try again.";
+  return (lines.find((l) => /^error/i.test(l)) || lines[lines.length - 1] || "tailscale serve failed").replace(/^error:\s*/i, "");
+}
+
+async function serveAdd() {
+  const proto = S.sv.proto;
+  const port = $("#svPort").value.trim();
+  const path = proto === "tcp" ? "" : normPath($("#svPath").value);
+  let target = $("#svTarget").value.trim();
+  if (!/^\d{1,5}$/.test(port) || +port < 1 || +port > 65535) return toast("Pick a tailnet port from 1 to 65535");
+  if (path && !/^\/[A-Za-z0-9._~/-]*$/.test(path)) return toast("Paths use letters, digits and . _ ~ / -");
+  if (!target) return toast("Enter the local port, address or folder to share");
+  if (/\s/.test(target) || target.startsWith("-")) return toast(`${target} isn't a port, address or folder`);
+  if (proto === "tcp" && !/^(tcp:\/\/)?([A-Za-z0-9.-]+:)?\d{1,5}$/.test(target)) return toast("For TCP, enter a port or host:port, like localhost:22");
+  if (proto === "tcp" && !target.startsWith("tcp://")) target = `tcp://${/^\d+$/.test(target) ? `localhost:${target}` : target}`;
+  const existing = serveEntries(S.serve.cfg).find((e) => e.port === port && (proto === "tcp" ? e.proto.includes("tcp") : !e.proto.includes("tcp") && e.path.replace(/\/$/, "") === path.replace(/\/$/, "")));
+  if (existing && !(await confirmDialog(`Replace port ${port}?`, `${existing.url} already ${existing.verb} ${existing.target}. Starting this replaces it.`, "Replace"))) return;
+  const args = ["serve", "add", `--proto=${proto}`, `--port=${port}`];
+  if (path) args.push(`--path=${path}`);
+  args.push(`--target=${target}`);
+  S.sv.err = "";
+  const r = await act("serve-add", () => call(args, { timeoutMs: 40000 }), { quiet: true, quietErr: true });
+  if (r && r.ok === false) {
+    S.sv.err = r.output || "tailscale serve failed";
+    renderServe();
+  } else if (r) {
+    toast(`Serving on port ${port}`);
+    for (const id of ["svPort", "svPath", "svTarget"]) { const i = $(`#${id}`); delete i.dataset.dirty; i.value = ""; }
+    renderServe();
+  }
+}
+
+/* ----- shared folders (Taildrive) ----- */
+
+const driveShares = () => [...(prefs()?.DriveShares || [])].sort((a, b) => a.name.localeCompare(b.name));
+const canShare = () => self()?.CapMap?.["drive:share"] !== undefined;
+/** tailscale's share-name rule (drive.NormalizeShareName): lowercase a-z 0-9 _ ( ) and space. */
+const driveName = (v) => v.trim().toLowerCase();
+const validDriveName = (n) => /^[a-z0-9_() ]+$/.test(n);
+/** A share name suggested from a folder path: its last part, with other characters as _. */
+const nameFromPath = (p) => (p.replace(/\/+$/, "").split("/").pop() || "").toLowerCase().replace(/[^a-z0-9_() ]+/g, "_").replace(/^_+|_+$/g, "");
+function driveURL(name) {
+  const tailnet = (st()?.MagicDNSSuffix || st()?.CurrentTailnet?.MagicDNSSuffix || "").replace(/\.$/, "");
+  const machine = selfDNS().split(".")[0];
+  if (!tailnet || !machine) return "";
+  return `http://100.100.100.100:8080/${tailnet}/${machine}/${encodeURIComponent(name)}/`;
+}
+
+const DRIVE_POLICY = `"nodeAttrs": [{
+  "target": ["autogroup:member"],
+  "attr": ["drive:share", "drive:access"]
+}],
+"grants": [{
+  "src": ["autogroup:member"],
+  "dst": ["autogroup:self"],
+  "app": {
+    "tailscale.com/cap/drive": [
+      { "shares": ["*"], "access": "rw" }
+    ]
+  }
+}]`;
+
+function renderDrive(live) {
+  const list = live ? driveShares() : [];
+  const allowed = live && canShare();
+  $("#driveTitle").innerHTML = `Shared folders <small>${list.length ? `${list.length} shared` : ""}</small>`;
+
+  const empty = $("#driveEmpty");
+  if (!live) {
+    empty.hidden = false;
+    empty.innerHTML = `<b>Not connected</b>Connect on the Status tab to share folders from this phone.`;
+  } else if (!list.length) {
+    empty.hidden = false;
+    empty.innerHTML = allowed ? `<b>No folders shared</b>Share one below and it shows up on your other devices.` : `<b>No folders shared</b>`;
+  } else empty.hidden = true;
+
+  for (const k of S.dv.open) if (!list.some((x) => x.name === k)) S.dv.open.delete(k);
+  reconcile($("#driveRows"), list, (x) => x.name, serveRow, updateDriveRow);
+
+  const isDefault = (prefs()?.ControlURL || DEFAULT_CONTROL).replace(/\/+$/, "") === DEFAULT_CONTROL;
+  $("#driveGate").innerHTML = live && !allowed ? `<div class="formblock dr-gate">
+      <span class="t">Your tailnet doesn't let this phone share folders</span>
+      <span class="d">Add the <span class="mono">drive:share</span> attribute to this device in the tailnet policy file. Devices that open the folders need <span class="mono">drive:access</span> and a grant like this one.${list.length ? " The folders listed above aren't served until then." : ""}</span>
+      <pre class="out">${esc(DRIVE_POLICY)}</pre>
+      <div class="acts">
+        <button class="btn sm" type="button" data-copy="${esc(DRIVE_POLICY)}" data-copy-label="policy snippet">${icon("copy", "sm")}Copy snippet</button>
+        ${isDefault ? `<button class="btn sm" type="button" data-act="serve-open" data-url="https://login.tailscale.com/admin/acls/file">${icon("link", "sm")}Edit policy</button>` : ""}
+      </div>
+    </div>` : "";
+
+  renderDriveForm(live, allowed);
+}
+
+function updateDriveRow(el, x) {
+  const open = S.dv.open.has(x.name);
+  const busy = S.busy.has(`drive:${x.name}`);
+  const url = driveURL(x.name);
+  const rn = S.dv.rn.get(x.name) ?? x.name;
+  const sig = JSON.stringify([x, open, busy, url]);
+  if (el._sig === sig) return;
+  el._sig = sig;
+  el.innerHTML = `<button class="br-main dr-row" type="button" data-drive="${esc(x.name)}" aria-expanded="${open}">
+      <span class="dr-ic">${icon("folder")}</span>
+      <span class="where"><b>${esc(x.name)}</b><small class="mono">${esc(x.path)}</small></span>
+    </button>
+    ${open ? `<div class="br-detail">
+      ${url ? `<dl class="kv dr-kv"><dt>Address</dt><dd class="mono">${esc(url)}</dd></dl>
+      <p class="sv-note">Use this address on another device on your tailnet: in Files or Finder, connect to a server or map a network drive.</p>` : ""}
+      <div class="form-row"><input class="input" data-rename="${esc(x.name)}" value="${esc(rn)}" aria-label="New name for ${esc(x.name)}" autocomplete="off" spellcheck="false" autocapitalize="off"${busy ? " disabled" : ""}><button class="btn" type="button" data-act="drive-rename" data-name="${esc(x.name)}"${busy ? " disabled" : ""}>Rename</button></div>
+      <div class="acts">
+        ${url ? `<button class="btn sm" type="button" data-copy="${esc(url)}" data-copy-label="address">${icon("copy", "sm")}Copy address</button>` : ""}
+        <button class="btn sm danger" type="button" data-act="drive-rm" data-name="${esc(x.name)}"${busy ? ' aria-busy="true" disabled' : ""}>Stop sharing</button>
+      </div>
+    </div>` : ""}`;
+}
+document.addEventListener("input", (e) => {
+  const n = e.target.dataset?.rename;
+  if (n !== undefined) S.dv.rn.set(n, e.target.value);
+  if (e.target.id?.startsWith("dv")) { S.dv.err = ""; $("#driveErr").innerHTML = ""; updateDrivePreview(); }
+});
+
+function renderDriveForm(live, allowed) {
+  const form = $("#driveForm");
+  form.hidden = $("#driveNew").hidden = live && !allowed;
+  if (!form.childElementCount) {
+    form.innerHTML = `
+      <label class="fld"><span class="flab">Folder on this phone</span><input class="input mono" id="dvPath" data-field="dvpath" placeholder="/sdcard/Download" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <label class="fld"><span class="flab">Share name</span><input class="input" id="dvName" data-field="dvname" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <span class="d">Lowercase letters, digits, spaces, _ and brackets. Other devices see the folder under this name and can read, add and delete files in it.</span>
+      <p class="sv-preview" id="dvPreview" aria-live="polite"></p>
+      <button class="btn primary go block" type="button" data-act="drive-add">Share folder</button>`;
+  }
+  updateDrivePreview();
+  const busy = S.busy.has("drive-add");
+  for (const el of form.querySelectorAll("button, input")) el.disabled = !allowed || (busy && el.tagName === "BUTTON");
+  form.querySelector('[data-act="drive-add"]').toggleAttribute("aria-busy", busy);
+  form.setAttribute("aria-disabled", String(!allowed));
+
+  const err = S.dv.err;
+  $("#driveErr").innerHTML = err
+    ? `<div class="alert" role="alert"><span class="glyph">${icon("alert")}</span><div class="msg"><b>Couldn't share the folder</b><span>${esc(driveErrText(err))}</span></div></div>`
+    : "";
+}
+
+function driveFormName() {
+  const typed = driveName($("#dvName")?.value || "");
+  return typed || nameFromPath(($("#dvPath")?.value || "").trim());
+}
+
+function updateDrivePreview() {
+  const el = $("#dvPreview");
+  if (!el) return;
+  const name = driveFormName();
+  $("#dvName").placeholder = nameFromPath(($("#dvPath")?.value || "").trim()) || "documents";
+  const url = name && validDriveName(name) ? driveURL(name) : "";
+  el.innerHTML = url ? `Opens at <span class="mono">${esc(url)}</span>` : "";
+}
+
+function driveErrText(out) {
+  const all = String(out).split("\n").map((l) => l.trim()).filter(Boolean).join(" ");
+  if (/no such file or directory/.test(all)) return "That folder doesn't exist. Check the full path. For shared storage, try /data/media/0/… if /sdcard/… fails.";
+  if (/not a directory/.test(all)) return "That's a file. Share the folder that contains it.";
+  if (/drive:share|sharing not enabled/.test(all)) return "Your tailnet doesn't let this phone share folders. Add the drive:share attribute in the policy file.";
+  if (/share not found/.test(all)) return "That share is already gone.";
+  return firstLine(all.replace(/^\d{3} [A-Za-z ]+:\s*/, "")) || "tailscale drive failed";
+}
+
+async function driveAdd() {
+  const path = $("#dvPath").value.trim().replace(/(.)\/+$/, "$1");
+  const name = driveFormName();
+  if (!path) return toast("Enter the full path of a folder");
+  if (!path.startsWith("/")) return toast("Use the full path, starting with /");
+  if (path === "/") return toast("Pick a folder, not the whole phone");
+  if (!name || !validDriveName(name)) return toast("Share names use lowercase letters, digits, spaces, _ and brackets");
+  const existing = driveShares().find((x) => x.name === name);
+  if (existing && !(await confirmDialog(`Replace "${name}"?`, `"${name}" already shares ${existing.path}. Sharing this folder under the same name replaces it.`, "Replace"))) return;
+  S.dv.err = "";
+  const r = await act("drive-add", () => call(["drive", "share", name, path], { timeoutMs: 20000 }), { quiet: true, quietErr: true });
+  if (r && r.ok === false) {
+    S.dv.err = r.output || "tailscale drive failed";
+    renderServe();
+  } else if (r) {
+    toast(`Sharing ${path} as "${name}"`);
+    for (const id of ["dvPath", "dvName"]) { const i = $(`#${id}`); delete i.dataset.dirty; i.value = ""; }
+    renderServe();
+  }
+}
+
+async function driveRename(old) {
+  const name = driveName(S.dv.rn.get(old) ?? old);
+  if (name === old) return toast("Type a new name first");
+  if (!validDriveName(name)) return toast("Share names use lowercase letters, digits, spaces, _ and brackets");
+  if (driveShares().some((x) => x.name === name)) return toast(`"${name}" is already in use`);
+  const wasOpen = S.dv.open.has(old);
+  const r = await act(`drive:${old}`, () => call(["drive", "rename", old, name], { timeoutMs: 20000 }), { quiet: true, quietErr: true });
+  if (r && r.ok === false) return toast(driveErrText(r.output));
+  if (r) {
+    S.dv.rn.delete(old);
+    if (wasOpen) S.dv.open.add(name);
+    toast(`Renamed to "${name}"`);
+    renderServe();
+  }
+}
+
 /* ----- settings ----- */
 
 function renderSettings() {
@@ -655,7 +1049,7 @@ async function loadLog() {
 /* ---------------- navigation & events ---------------- */
 
 function go(tab, push = true) {
-  if (!["status", "peers", "exit", "settings", "logs"].includes(tab)) tab = "status";
+  if (!["status", "peers", "exit", "serve", "settings", "logs"].includes(tab)) tab = "status";
   S.tab = tab;
   for (const v of document.querySelectorAll(".view")) v.classList.toggle("on", v.id === `v-${tab}`);
   $("#topbar").hidden = tab === "logs";
@@ -663,6 +1057,7 @@ function go(tab, push = true) {
   window.scrollTo(0, 0);
   render();
   if (tab === "logs") loadLog();
+  if (tab === "serve") loadServe().then(renderServe);
 }
 window.addEventListener("popstate", () => go(location.hash.slice(1) || "status", false));
 
@@ -676,6 +1071,19 @@ document.addEventListener("click", async (e) => {
   if (d.filter) { S.filter = d.filter; return renderPeers(); }
   if (d.log) { S.log = d.log; return loadLog(); }
   if (d.switch) return toggle(d.switch, t.getAttribute("aria-checked") !== "true");
+  if (d.serve) {
+    S.sv.open.has(d.serve) ? S.sv.open.delete(d.serve) : S.sv.open.add(d.serve);
+    return renderServe();
+  }
+  if (d.drive) {
+    S.dv.open.has(d.drive) ? S.dv.open.delete(d.drive) : S.dv.open.add(d.drive);
+    return renderServe();
+  }
+  if (d.svproto) {
+    S.sv.proto = d.svproto;
+    S.sv.err = "";
+    return renderServe();
+  }
   if (d.peer) {
     S.open.has(d.peer) ? S.open.delete(d.peer) : S.open.add(d.peer);
     S.lit.delete(d.peer);
@@ -747,6 +1155,23 @@ document.addEventListener("click", async (e) => {
       S.netcheck = r.text || "No output.";
       return renderSettings();
     }
+    case "serve-add": return serveAdd();
+    case "serve-rm": {
+      const e = serveEntries(S.serve.cfg).find((x) => x.key === d.key);
+      if (!e) return;
+      const args = ["serve", "remove", `--proto=${e.proto}`, `--port=${e.port}`];
+      if (e.path && e.path !== "/") args.push(`--path=${e.path}`);
+      return act(`serve-rm:${e.key}`, () => call(args, { timeoutMs: 30000 }), { ok: `Stopped serving ${e.url}` });
+    }
+    case "serve-reset":
+      if (await confirmDialog("Stop serving everything?", "Every address on this list stops answering. The services on this phone keep running.", "Stop all"))
+        return act("serve-reset", () => call(["serve", "reset"], { timeoutMs: 30000 }), { ok: "Stopped serving everything" });
+      return;
+    case "serve-open": return openUrl(d.url);
+    case "drive-add": return driveAdd();
+    case "drive-rename": return driveRename(d.name);
+    case "drive-rm":
+      return act(`drive:${d.name}`, () => call(["drive", "unshare", d.name], { timeoutMs: 20000 }), { ok: `Stopped sharing "${d.name}"` });
     case "logs": return go("logs");
     case "logs-refresh": return loadLog();
     case "back": return history.length > 1 ? history.back() : go("settings");

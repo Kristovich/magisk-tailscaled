@@ -48,6 +48,31 @@
         <div class="list" id="exitOpts"></div>
       </section>
 
+      <section class="view" id="v-serve" aria-label="Serve">
+        <h2 class="sec" id="serveTitle">Serve</h2>
+        <p class="hint">Share services running on this phone with devices on your tailnet. Nobody outside your tailnet can reach them.</p>
+        <div class="board">
+          <div class="bh sv-row" aria-hidden="true"><span>Port</span><span>Address</span></div>
+          <div id="serveRows" role="list"></div>
+          <div class="empty" id="serveEmpty" hidden></div>
+        </div>
+        <div id="serveAll"></div>
+        <h2 class="sec">Serve something new</h2>
+        <div class="formblock" id="serveForm"></div>
+        <div id="serveErr"></div>
+
+        <h2 class="sec" id="driveTitle">Shared folders</h2>
+        <p class="hint">Taildrive: folders on this phone that your other devices open as a network drive, to read and write files.</p>
+        <div class="board">
+          <div id="driveRows" role="list"></div>
+          <div class="empty" id="driveEmpty" hidden></div>
+        </div>
+        <div id="driveGate"></div>
+        <h2 class="sec" id="driveNew">Share a folder</h2>
+        <div class="formblock" id="driveForm"></div>
+        <div id="driveErr"></div>
+      </section>
+
       <section class="view" id="v-settings" aria-label="Settings">
         <h2 class="sec">Account</h2>
         <div class="list" id="acct"></div>

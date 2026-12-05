@@ -161,6 +161,62 @@ Last N (default 200, 1–5000) lines of `run/tailscaled.log` or `run/runs.log`. 
 stripped: tailscaled's logtail lines contain a literal NUL (`[v\0JSON]`), which appears as
 `[vJSON]`. `runs.log` is cleared at every boot by start.sh.
 
+### `serve status|add|remove|reset` (JSON)
+Manages background (`--bg`) Tailscale Serve config, which tailscaled keeps in its state, so
+it survives daemon restarts.
+
+- `serve status` → `{"ok":true,"config":{…}}`: raw `tailscale serve status --json`, `{}` when
+  nothing is served. Shape (observed on 1.98.8): `TCP{<port>:{HTTP|HTTPS:true}}` for web ports,
+  `TCP{<port>:{TCPForward:"host:port",TerminateTLS?}}` for TCP forwards, and
+  `Web{"<dnsname>:<port>":{Handlers{<path>:{Proxy|Path|Text}}}}`; `AllowFunnel{"<dnsname>:<port>":true}`
+  if Funnel was turned on elsewhere. A directory handler's path gets a trailing `/` (`/files/`).
+  Daemon down: `{"ok":false,"config":null,"output":"tailscaled is not running"}`.
+- `serve add --proto=http|https|tcp|tls-terminated-tcp --port=1-65535 [--path=/x] --target=T`
+  runs `tailscale serve --bg --<proto>=<port> [--set-path=<path>] <target>` (20 s bound).
+  `--path` only for http/https, `^/[A-Za-z0-9._~/-]*$`. `--target`: no leading `-`, not
+  `off`/`reset`/`status`, characters `[A-Za-z0-9._~/:+@%=-]` (a port, `host:port`,
+  `http(s)://…`, `https+insecure://…`, `tcp://host:port`, or an absolute file/folder path).
+  `ok` is true only when the CLI exits 0 **and** the port then appears in the config: on a
+  tailnet without HTTPS certificates the CLI may print an enable link and exit 0 without
+  serving. The same proto+port+path replaces the existing handler silently (the page asks
+  first). Observed errors: Headscale + HTTPS → `error enabling https feature: error 501 Not
+  Implemented`; TCP on a port that serves web → `cannot serve TCP; already serving web on 80…`;
+  a missing path → `failed apply web serve: invalid path`.
+- `serve remove --proto=… --port=… [--path=…]` → `tailscale serve --bg --<proto>=<port>
+  [--set-path] off`. Pass the handler path exactly as in `status` (`/files/`, not `/files`);
+  `/` or empty means the root handler. Unknown handler: `failed to remove web serve: handler does not exist`.
+- `serve reset` → `tailscale serve reset` (everything).
+
+Web handlers are matched by host name: `http://<magicdns-name>:<port>/` works, the bare
+Tailscale IP gets a 404. TCP forwards answer on the IP as well. Verified on the emulator
+(kernel TUN mode) from a peer for HTTP proxy, folder and TCP forward.
+
+### `drive share|unshare|rename` (JSON)
+Manages Taildrive shares. The list is not a command of its own: it is `prefs.DriveShares` in
+`state` (`[{"name","path","who"}]`, `null`/absent when there are none; `who` is always `root`).
+Sharing needs the `drive:share` node attribute (`status.Self.CapMap["drive:share"]`); peers
+also need a `tailscale.com/cap/drive` grant to reach the share. Peers see each share over
+WebDAV at `http://100.100.100.100:8080/<tailnet-domain>/<machine>/<share>/`.
+
+- `drive share <name> <path>` → `tailscale drive share`. The name is trimmed and lowercased,
+  then must match `^[a-z0-9_() ]+$` (tailscale's own rule: no `-` or `.`). The path must be one
+  line, absolute and not `/`. The same name replaces the existing share. `output` is the CLI's
+  text, e.g. `Sharing "/data/local/tmp/My Docs" as "my docs"`.
+- `drive unshare <name>` → `tailscale drive unshare`. Unknown name: `404 Not Found: share not found`.
+- `drive rename <old> <new>` → `tailscale drive rename`; both names go through the same rule.
+
+Observed errors: missing folder → `400 Bad Request: stat /x: no such file or directory`; no
+node attribute → `Access denied: taildrive sharing not enabled, please add the attribute
+"drive:share" to this node in your ACLs' "nodeAttrs" section`.
+
+tailscaled serves the files from a child process it starts through `sudo`, and refuses to run
+it as root. `tailscaled.service` puts `scripts/taildrive-sudo` first on the daemon's PATH (as
+`libexec/sudo`); the shim accepts only that call and runs the file server as root inside a
+private mount namespace whose root holds only the shared folders, `/system`, `/apex`,
+`/linkerconfig`, four device nodes and the binary. Symlinks in a share that point outside it
+(absolute or via `/proc/1/root`) get a 404. Verified on the emulator from a peer: read, write
+(PUT), a name with spaces, rename, unshare, and no mounts leaking into the host namespace.
+
 ### `open <url>` (JSON)
 Opens an http(s) URL in the default browser via `am start -a android.intent.action.VIEW -d
 <url>`. Rejects anything not starting with `http://` or `https://`, or containing whitespace,

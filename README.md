@@ -47,7 +47,14 @@ Upgrades keep `tailscaled.state`, `ssh/`, `certs/` and `autostart.disabled`. Eve
 The module ships a WebUI (`webroot/`) for daily use: login (Tailscale or a custom login server
 such as Headscale, interactive or with an auth key), connect/disconnect, exit node, the common
 `tailscale set` switches (accept DNS, accept routes, shields up, SSH, advertise exit node,
-…), hostname, peers, ping, netcheck, logs, starting/stopping the daemon and start on boot.
+…), hostname, peers, ping, netcheck, logs, Tailscale Serve (share a local port, folder or
+TCP service with the tailnet), Taildrive shared folders, starting/stopping the daemon and start
+on boot.
+
+Taildrive needs the `drive:share` node attribute in the tailnet policy (the page shows a
+snippet). tailscaled won't run its file server as root and Android has no other user to switch
+to, so the module runs it as root inside a private mount namespace that only contains the
+shared folders and the system libraries it needs (`tailscale/scripts/taildrive-sudo`).
 
 Open it from:
 - **KernelSU / APatch**: the module's WebUI entry in the manager's module list.

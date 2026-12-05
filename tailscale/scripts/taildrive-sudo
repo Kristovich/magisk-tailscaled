@@ -1,0 +1,94 @@
+#!/system/bin/sh
+# Taildrive file-server launcher (tailscaled's `sudo`).
+#
+# tailscaled serves Taildrive shares through a child process it starts as
+#   sudo -n -u <user> <tailscaled> serve-taildrive <name> <path> [<name> <path>...]
+# and refuses to run that child as root when sudo/su can't switch users, which is always the
+# case on Android. tailscaled.service links this script as `sudo` into a directory that only the
+# daemon's PATH contains, so nothing else on the phone sees it.
+#
+# The file server still runs as root, but jailed: a private mount namespace whose root is an
+# empty tmpfs holding only the shared folders, /system, /apex and /linkerconfig (the dynamic
+# linker and libc), fresh /dev/{null,zero,random,urandom} nodes, the tailscaled binary, and this process's
+# own /proc/<pid> as /proc/self. A symlink inside a share therefore resolves inside the jail and
+# can't reach the rest of the phone. Every stage execs, so the PID tailscaled tracks and kills is
+# the file server itself, and the namespace (with all its mounts) disappears with it.
+#
+# Any other sudo call (tailscaled's admin check for non-root local users) fails.
+
+TS_BIN="/data/adb/tailscale/bin/tailscaled"
+JAIL="/data/adb/tailscale/run/taildrive-root"
+
+die() {
+  echo "taildrive-sudo: $*" >&2
+  exit 1
+}
+
+[ "$1" = -n ] && [ "$2" = -u ] && [ -n "$3" ] && [ -n "$4" ] || exit 1
+user=$3
+exe=$4
+shift 4
+[ "$(readlink -f "$exe")" = "$(readlink -f "$TS_BIN")" ] || exit 1
+case "$1" in
+  -h) exit 0 ;; # tailscaled's "can we sudo?" probe
+  serve-taildrive) shift ;;
+  *) exit 1 ;;
+esac
+[ $# -gt 0 ] && [ $(($# % 2)) -eq 0 ] || die "need <name> <path> pairs"
+
+if [ "$TS_TAILDRIVE_STAGE" != jail ]; then
+  command -v unshare >/dev/null 2>&1 || die "unshare not found"
+  command -v chroot >/dev/null 2>&1 || die "chroot not found"
+  mkdir -p "$JAIL" || die "cannot create $JAIL"
+  TS_TAILDRIVE_STAGE=jail exec unshare -m /system/bin/sh "$0" -n -u "$user" "$exe" serve-taildrive "$@"
+  die "unshare failed"
+fi
+
+# ---- inside the new mount namespace (same PID) ----
+set -e
+# Stop mounts from propagating back to the real namespace. Android's / is a shared mount, so
+# without this every bind below would also appear (and could be unmounted) on the host.
+mount -o rprivate none / 2>/dev/null || true
+if grep -q ' shared:' /proc/self/mountinfo; then
+  die "mount namespace is still shared; refusing to build the jail"
+fi
+
+mount -t tmpfs -o mode=0755,size=1m tmpfs "$JAIL"
+for d in system apex linkerconfig; do
+  [ -d "/$d" ] || continue
+  mkdir -p "$JAIL/$d"
+  mount -o rbind "/$d" "$JAIL/$d"
+done
+mkdir -p "$JAIL/dev" "$JAIL/proc/self" "$JAIL${TS_BIN%/*}"
+# fresh device nodes (toybox mount turns a bind of a device node into a loop mount)
+mknod -m 666 "$JAIL/dev/null" c 1 3
+mknod -m 666 "$JAIL/dev/zero" c 1 5
+mknod -m 444 "$JAIL/dev/random" c 1 8
+mknod -m 444 "$JAIL/dev/urandom" c 1 9
+mount -o bind "/proc/$$" "$JAIL/proc/self"
+: >"$JAIL$TS_BIN"
+mount -o bind "$TS_BIN" "$JAIL$TS_BIN"
+
+# Shared folders, parents before children so a nested share is mounted on top of its parent.
+NL='
+'
+i=0
+paths=""
+for a in "$@"; do
+  i=$((i + 1))
+  [ $((i % 2)) -eq 0 ] || continue
+  case "$a" in
+    /*) ;;
+    *) die "share path must be absolute: $a" ;;
+  esac
+  case "$a" in *"$NL"*) die "share path contains a newline" ;; esac
+  [ -d "$a" ] || die "share path is not a directory: $a"
+  paths="$paths$a$NL"
+done
+printf '%s' "$paths" | awk '{ print gsub("/", "/"), $0 }' | sort -n -s | cut -d' ' -f2- |
+  while IFS= read -r p; do
+    mkdir -p "$JAIL$p"
+    mount -o bind "$p" "$JAIL$p"
+  done
+
+exec chroot "$JAIL" "$TS_BIN" serve-taildrive "$@"

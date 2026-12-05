@@ -68,10 +68,10 @@ program(){
     # (adb shell, WebUI exec) going away.
     if command -v setsid >/dev/null 2>&1; then
       # shellcheck disable=SC2086
-      nohup setsid $command > "${log_file}" 2>&1 < /dev/null &
+      PATH="${daemon_path:-$PATH}" nohup setsid $command > "${log_file}" 2>&1 < /dev/null &
     else
       # shellcheck disable=SC2086
-      nohup $command > "${log_file}" 2>&1 < /dev/null &
+      PATH="${daemon_path:-$PATH}" nohup $command > "${log_file}" 2>&1 < /dev/null &
     fi
     sleep 3 # waiting for program really started
     # Look the daemon up by command line: $! may be a wrapper (nohup/setsid) that already exited.
@@ -143,11 +143,17 @@ program(){
 _tailscaled(){
   logdir="${TS_DIR}/run"
   command="${TS_DAEMON_CMD}"
+  # Taildrive: tailscaled starts its file server through `sudo`. Only the daemon's PATH gets
+  # libexec/, where `sudo` is the jailing launcher scripts/taildrive-sudo.
+  mkdir -p "${TS_DIR}/libexec" && ln -sf "${TS_DIR}/scripts/taildrive-sudo" "${TS_DIR}/libexec/sudo"
+  daemon_path="${TS_DIR}/libexec:${PATH}"
   tailscaled_up(){
     [ -f "$TS_MOD_PROP" ] || return 0
     sed -Ei "s/^description=(\[.*][[:space:]]*)?/description=[ ⏲ $CURRENT_TIME | ✔ tailscaled service is running!!! ] /g" "$TS_MOD_PROP"
   }
   tailscaled_down(){
+    # Taildrive file servers (scripts/taildrive-sudo) outlive a stopped daemon; reap them.
+    bb pkill -f "^${TS_DIR}/bin/tailscaled serve-taildrive" 2>/dev/null || true
     [ -f "$TS_MOD_PROP" ] || return 0
     sed -Ei "s/^description=(\[.*][[:space:]]*)?/description=[ ⏲ $CURRENT_TIME | ✘ tailscaled shutting down, service is stopped !!! ] /g" "$TS_MOD_PROP"
   }

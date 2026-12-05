@@ -6,6 +6,11 @@
 - WebUI: Shared folders (Taildrive) on the Serve tab. Share a folder under a name, see the WebDAV address other devices open, rename, stop sharing. Without the `drive:share` node attribute the page shows the policy snippet to add.
 - Taildrive works on Android: tailscaled starts its file server through `sudo`, which the module now provides on the daemon's PATH only (`scripts/taildrive-sudo`). It accepts nothing but that call and runs the server as root in a private mount namespace whose root holds only the shared folders, `/system`, `/apex`, `/linkerconfig`, four device nodes and the binary, so symlinks inside a share can't reach the rest of the phone. Stopping the daemon also stops a leftover file server.
 - `webui.sh drive share|unshare|rename` (see `docs/webui-api.md`).
+- Wireless ADB over the tailnet only (Settings → Wireless ADB). adbd's TCP mode listens on every interface, so the port is firewalled first (iptables and ip6tables chain `ts_adb`: loopback and `tailscale0` in, everything else dropped) and only then opened; turning it off closes the port before the firewall comes down. The page shows the `adb connect` commands (MagicDNS name and IP), warns when another tool left adb open on every network and offers to restrict it, and lists the computers allowed to use adb with a Revoke button. Survives reboots through the module's boot script; with the module disabled it stays off. `scripts/adb-tailnet`, `webui.sh adb status|on|off|revoke`.
+- tailscaled updates from the WebUI (Settings → Daemon → Updates). The page asks GitHub for the latest `anasfanani/tailscale-android-cli` release, the shell downloads the build for this phone's CPU and installs it only if its SHA-256 matches the one GitHub lists, then restarts tailscaled. If the new binary doesn't come up within 20 s the old one goes back automatically; the previous version is kept for "Go back to". `webui.sh update status|apply|rollback`.
+
+### Fixes
+- A tailscaled started from an adb shell (or the WebUI dev harness) no longer dies when adbd restarts: the service script moves it out of adbd's cgroup first. Uninstalling turns wireless ADB off.
 
 ## v2.1.0.0
 

@@ -439,3 +439,23 @@ dialog .acts { display: flex; justify-content: flex-end; gap: 8px; }
 .dr-gate .acts { display: flex; flex-wrap: wrap; gap: 8px; }
 #driveErr .alert { margin-top: 10px; }
 .kv.dr-kv { grid-template-columns: 84px minmax(0, 1fr); }
+/* wireless adb + updates (settings) */
+#adbAlert .alert { margin: 0 0 10px; }
+.input.adb-port { flex: none; width: 96px; text-align: center; font-variant-numeric: tabular-nums; }
+.input[aria-invalid="true"] { border-color: var(--danger); }
+.adb-conn { margin-top: 8px; }
+.adb-conn .t { margin-bottom: 8px; }
+.adb-conn .cmd { display: flex; align-items: center; gap: 4px; margin: 0 -10px 4px 0; padding-left: 12px; border-radius: var(--r-sm); background: var(--surface-2); }
+.adb-conn .cmd code { flex: 1; min-width: 0; padding: 10px 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.adb-conn .d { margin: 8px 0 0; }
+.br.ak-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 60px; padding: 8px 12px 8px 14px; }
+.ak-row .ak-ic { display: grid; place-items: center; color: var(--text-2); }
+.ak-row .where { min-width: 0; }
+.ak-row .where b { display: block; font: 600 18px/1.2 var(--f-disp); overflow-wrap: anywhere; }
+.ak-row .where small { display: block; margin-top: 3px; font: 500 12px/1.35 var(--f-mono); font-stretch: 75%; letter-spacing: 0; color: var(--text-2); }
+#adbKeysTitle { margin-top: 28px; }
+#adbKeys:empty + .empty { padding: 22px 18px; }
+.item.upd .btn { flex: none; }
+#updMsg .alert { margin-top: 10px; }
+.alert .msg > .btn { margin-top: 10px; }
+.alert .msg code { white-space: nowrap; }

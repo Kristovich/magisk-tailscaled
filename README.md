@@ -48,13 +48,26 @@ The module ships a WebUI (`webroot/`) for daily use: login (Tailscale or a custo
 such as Headscale, interactive or with an auth key), connect/disconnect, exit node, the common
 `tailscale set` switches (accept DNS, accept routes, shields up, SSH, advertise exit node,
 …), hostname, peers, ping, netcheck, logs, Tailscale Serve (share a local port, folder or
-TCP service with the tailnet), Taildrive shared folders, starting/stopping the daemon and start
-on boot.
+TCP service with the tailnet), Taildrive shared folders, wireless ADB reachable only over the
+tailnet, tailscaled updates without reinstalling the module, starting/stopping the daemon and
+start on boot.
 
 Taildrive needs the `drive:share` node attribute in the tailnet policy (the page shows a
 snippet). tailscaled won't run its file server as root and Android has no other user to switch
 to, so the module runs it as root inside a private mount namespace that only contains the
 shared folders and the system libraries it needs (`tailscale/scripts/taildrive-sudo`).
+
+Wireless ADB: adbd can't listen on one interface, so the module firewalls the port (lets in
+loopback and `tailscale0`, drops the rest) before opening it, and re-applies both at boot. Turn
+off other wireless-ADB modules or `adb tcpip` setups; the page warns when one has left the port
+open on every network. Also usable from a root shell: `sh /data/adb/tailscale/scripts/adb-tailnet
+on [port] | off | status`.
+
+Updates: the page looks up the latest release of
+[anasfanani/tailscale-android-cli](https://github.com/anasfanani/tailscale-android-cli) (the
+same builds the installer uses) and installs it only when the download's SHA-256 matches the one
+GitHub lists. If the new tailscaled doesn't start, the old one is put back; the previous version
+is kept so you can go back to it.
 
 Open it from:
 - **KernelSU / APatch**: the module's WebUI entry in the manager's module list.

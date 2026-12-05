@@ -61,6 +61,19 @@ has_cmd() {
   command -v "$1" >/dev/null 2>&1
 }
 
+# leave_adbd_cgroup: move this shell to the root cgroup when it runs inside adbd's (an adb shell,
+# local or wireless). init kills adbd's whole cgroup whenever adbd restarts (toggling wireless or
+# USB debugging), which would take anything started from that shell down with it.
+leave_adbd_cgroup() {
+  _adbd=$(pidof adbd 2>/dev/null) || return 0
+  [ -n "${_adbd}" ] || return 0
+  grep -q "/pid_${_adbd}\$" "/proc/$$/cgroup" 2>/dev/null || return 0
+  for _cg in /sys/fs/cgroup/cgroup.procs /acct/cgroup.procs; do
+    [ -w "${_cg}" ] && echo $$ >"${_cg}" 2>/dev/null && return 0
+  done
+  return 0
+}
+
 # Take the current time
 CURRENT_TIME=$(date +"%I:%M %P")
 

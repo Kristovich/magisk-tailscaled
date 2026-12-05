@@ -217,6 +217,80 @@ private mount namespace whose root holds only the shared folders, `/system`, `/a
 (absolute or via `/proc/1/root`) get a 404. Verified on the emulator from a peer: read, write
 (PUT), a name with spaces, rename, unshare, and no mounts leaking into the host namespace.
 
+### `adb status|on|off|revoke` (JSON) — wireless ADB on the tailnet only
+Backed by `scripts/adb-tailnet` (also usable directly: `adb-tailnet on [port] | off | status |
+boot | check`). adbd's TCP mode (`service.adb.tcp.port`) listens on every interface and can't
+be bound to one address, so the port is firewalled: chain `ts_adb` (iptables and ip6tables)
+RETURNs for `-i lo` and `-i tailscale0` and DROPs the rest, hooked from `INPUT` with
+`-p tcp --dport <port>`. tailscaled's own `ts-input` chain (inserted ahead of it when the daemon
+starts) accepts `tailscale0` traffic first, which is fine: everything else still reaches the
+DROP. The firewall goes up before adbd listens and comes down only after adbd has let go of the
+port. adbd is restarted with `setprop ctl.restart adbd`: `stop adbd; start adbd` from an adb
+shell kills its own caller before the start. The port lives in a non-persistent property, so a
+reboot clears it; `start.sh` runs `adb-tailnet boot` when `$TS_DIR/adb-tailnet.port` exists
+(written with `sync`; an empty or missing file leaves ADB off).
+
+- `adb status` → `{"ok":true,"enabled","port","managed","firewall","exposed","adbd","usbDebugging","tun","keys":[{"id","name"}]}`.
+  Runs `adb-tailnet check` first (re-adds the firewall if ours is on and the rules vanished, e.g.
+  netd flushed `INPUT`). `port`: what adbd is told to listen on (`service.adb.tcp.port`, else
+  `persist.adb.tcp.port`), `null` when off. `managed`: the port this module turned on, `null`
+  if not ours. `enabled` = managed, listening on it and firewalled. `exposed` = listening with
+  no firewall (another module or `adb tcpip`): reachable on every network. `keys`: entries of
+  `/data/misc/adb/adb_keys`, `id` = first 12 hex of sha256 of the key, `name` = its comment
+  (`user@host`) or null. Emulator note: adbd there listens on 5555 by default without the
+  property, which `port` doesn't report.
+- `adb on [--port=N]` (default 5555) → firewall, then `service.adb.tcp.port=N` and an adbd
+  restart. Called from an adb shell, the session drops at the restart (after everything is
+  done). Also the "restrict to tailnet" fix for an `exposed` port: same port, firewall added.
+- `adb off` → `service.adb.tcp.port=-1` (not empty, which would fall back to
+  `persist.adb.tcp.port`), adbd restart, wait up to 10 s for the port to close, firewall down.
+  From an adb shell it moves itself out of adbd's cgroup first (`leave_adbd_cgroup` in
+  settings.sh) so it survives the restart.
+- `adb revoke --id=ID` → removes that key from `adb_keys` (rewritten in place: owner, mode and
+  SELinux label kept) and restarts adbd to drop its sessions. Replies before the restart.
+
+`tailscaled.service start` also calls `leave_adbd_cgroup`, so a daemon started from an adb shell
+isn't killed by the next adbd restart. Verified on the emulator (kernel TUN) with a Headscale
+peer: tailnet `adb connect 100.64.0.2:5555` works; the same port through the emulator's eth0
+(console `redir`) is dropped; on/off from an adb shell; tailscaled keeps its PID across adbd
+restarts; persistence across `adb reboot` with the firewall up before the port opens.
+
+### `update status|apply|rollback` (JSON) — replace the tailscaled binary
+Binaries come from `anasfanani/tailscale-android-cli` releases (as in the installer), asset
+`tailscale_<ver>_<arch>.tgz` holding one `tailscaled`; arch from `ro.product.cpu.abi`
+(`arm64*` → arm64, `armeabi*` → arm, anything else → none). The page looks up
+`https://api.github.com/repos/anasfanani/tailscale-android-cli/releases/latest` itself (the
+WebView validates TLS; busybox wget doesn't; GitHub allows CORS) and passes the asset URL and
+the asset's `digest` (`sha256:<hex>`). The shell downloads (curl if present, else wget, else
+busybox wget) and installs only if the sha256 matches.
+
+- `update status` → `{"ok":true,"repo","arch","current","previous","running","rc","log"}`.
+  `current`/`previous`: first line of `<binary> --version` for `bin/tailscaled` and the kept
+  copy `$TS_DIR/update/prev/tailscaled` (null if none). `running` while a job runs; `rc` of
+  the last job: 0 done, 1 failed with nothing changed, 2 the new binary didn't start and the
+  old one is back, 3 rollback failed too. `log`: the job's steps (last 40 lines), the last
+  line is the outcome sentence.
+- `update apply --url=URL --sha256=HEX` → starts a detached job (`_update_run`), replies
+  `{"ok":true,"output":"started"}`. URL must be exactly
+  `https://github.com/anasfanani/tailscale-android-cli/releases/download/<tag>/tailscale_<ver>_<arch>.tgz`
+  for this phone's arch; HEX 64 lowercase hex. The job: download → sha256 → extract
+  `tailscaled` → `--version` must equal `<ver>` (catches wrong-arch binaries) → copy the
+  current binary to `update/prev/` → stop the daemon if running → atomic rename into `bin/`
+  (0755, `u:object_r:system_file:s0`) → start → healthy = daemon up, CLI answers, version
+  matches, within 20 s. Not healthy → the old binary goes back in and restarts (rc 2). A daemon
+  that was stopped stays stopped.
+- `update rollback` → same job with the kept copy; afterwards the replaced binary becomes the
+  kept copy, so it can go forward again.
+- Refusals: `no tailscaled build for this CPU (x86_64)`, `invalid --url (…)`, `invalid --sha256`,
+  `an update is already running`, `no previous version to go back to`.
+
+Each copy is named `tailscaled` in its own directory: this build creates a
+`tailscale -> <own name>` symlink next to itself whenever it runs (even `--version`).
+Verified on the emulator: real GitHub download through Magisk v31.1's busybox wget (redirect,
+sha256 match; the arm64 binary then refused on x86_64 with nothing changed); install of a good
+binary; a broken binary rolled back automatically (rc 2) with the daemon back on its tailnet IP;
+manual rollback.
+
 ### `open <url>` (JSON)
 Opens an http(s) URL in the default browser via `am start -a android.intent.action.VIEW -d
 <url>`. Rejects anything not starting with `http://` or `https://`, or containing whitespace,

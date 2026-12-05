@@ -240,6 +240,12 @@ The gate board's two-column variant: a 64px gate column with the tailnet port in
 ### Shared folders board
 Below the Serve form on the same tab, under its own section heading. Rows use a 28px leading folder icon in secondary text, the share name in condensed 18px 600 and the folder path in condensed mono 13px beneath. Expanding shows the WebDAV address as a key/value row (84px label column), a one-line how-to note, an inline rename field with a Rename button, then Copy address and Stop sharing. "Share a folder" follows as a form block (folder path, share name with the folder's own name as placeholder, a live "Opens at" preview). When the tailnet withholds `drive:share`, the form and its heading are replaced by a form block holding the policy snippet in an ink code panel that scrolls sideways instead of wrapping, with Copy snippet (and Edit policy on Tailscale's own control server).
 
+### Wireless ADB block (Settings)
+A list holding the "ADB over Tailscale" switch (its description carries the live state: port, or why it's off) and, while off, a Port row with a 96px centred mono input. When on, a form block follows with each `adb connect` command in a surface-2 strip (mono 13px) with a trailing copy icon button, then a one-line note. "Allowed computers" is a board of rows with a 28px leading key icon in secondary text, the key's comment in condensed 18px 600 over its short id in condensed mono 12px, and a trailing small danger Revoke button. A port open without the firewall raises the alert strip above the list, its action button stacked under the message.
+
+### Updates rows (Settings → Daemon)
+Ordinary list rows under the version row: "Updates" with the state in the description (latest release, "is out", the job's current step, or the GitHub error) and one trailing small button: Check, Check again, or the yellow primary "Update to X" when a newer build exists; busy while a job runs, when the daemon row's own buttons are disabled too. A "Previous version" row with "Go back to X" appears when a different kept copy exists. A failed or rolled-back job leaves an alert strip under the list with the job's last log line.
+
 ### Lists and switches
 Rows of 64px with title, description, and trailing control. Switch: 52x32, steel outline and small steel knob when off; ink fill with a 24px white knob when on (paper fill, ink knob in dark). Selected exit row: ink fill (inverted text), Alert radio dot.
 

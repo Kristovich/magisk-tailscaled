@@ -25,6 +25,8 @@ const S = {
   serve: { cfg: null, err: "", loaded: false }, // last `webui.sh serve status`
   sv: { proto: "", open: new Set(), err: "" }, // serve form + expanded rows
   dv: { open: new Set(), err: "", rn: new Map() }, // shared folders: expanded rows, form error, typed renames
+  adb: { st: null, err: "", at: 0, want: null }, // last `webui.sh adb status`; want = switch value while a call runs
+  up: { st: null, rel: null, checking: false, job: false, result: null }, // `update status`, latest GitHub release, own job
   refreshing: false,
 };
 
@@ -52,6 +54,7 @@ async function refresh() {
     S.err = r?.output || "The backend returned nothing.";
   }
   if (S.tab === "serve") await loadServe();
+  if (S.tab === "settings" && Date.now() - S.adb.at > 10000) await loadAdb();
   render();
 }
 
@@ -969,6 +972,209 @@ async function driveRename(old) {
   }
 }
 
+/* ----- wireless adb ----- */
+
+async function loadAdb() {
+  const r = await call(["adb", "status"], { timeoutMs: 15000 });
+  S.adb.at = Date.now();
+  if (r.ok) { S.adb.st = r; S.adb.err = ""; } else S.adb.err = r.output || "Couldn't read the ADB state.";
+  return !!r.ok;
+}
+
+const validPort = (v) => /^\d{1,5}$/.test(v) && +v >= 1 && +v <= 65535;
+
+async function adbSet(on, port) {
+  S.adb.want = on;
+  const done = (a) => a && (on ? a.enabled : !a.managed && !a.port);
+  // In a dev setup that drives the page over `adb shell`, the call itself drops when adbd restarts,
+  // so the outcome is read back from `adb status` (retried while adbd comes back), not the reply.
+  const r = await act("adb", async () => {
+    const res = await call(on ? ["adb", "on", `--port=${port}`] : ["adb", "off"], { timeoutMs: 30000 });
+    for (let i = 0; i < 10; i++) {
+      if ((await loadAdb()) && done(S.adb.st)) break;
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
+    return res;
+  }, { quiet: true, quietErr: true });
+  S.adb.want = null;
+  if (done(S.adb.st)) toast(on ? `Wireless ADB on, port ${S.adb.st.port}` : "Wireless ADB off");
+  else toast(r?.ok === false ? firstLine(r.output) : on ? "Wireless ADB didn't come up" : "Wireless ADB is still on");
+  if (S.tab === "settings") renderSettings();
+}
+
+function renderAdb() {
+  const a = S.adb.st;
+  const busy = S.busy.has("adb");
+  const port = $("#adbPort");
+  const typed = port.value.trim();
+
+  $("#adbAlert").innerHTML = a?.exposed && !busy
+    ? `<div class="alert" role="alert"><span class="glyph">${icon("alert")}</span><div class="msg"><b>ADB is open on every network</b><span>Port ${a.port} answers on Wi-Fi and mobile data too. Something else turned it on, like <code class="mono">adb tcpip</code> or another module.</span><button class="btn sm" type="button" data-act="adb-restrict">Restrict to tailnet</button></div></div>`
+    : S.adb.err && !a ? `<div class="alert" role="alert"><span class="glyph">${icon("alert")}</span><div class="msg"><b>Couldn't read the ADB state</b><span>${esc(firstLine(S.adb.err))}</span></div></div>` : "";
+
+  const on = busy && S.adb.want !== null ? S.adb.want : !!a?.managed;
+  let d;
+  if (!a) d = S.adb.err ? "Unavailable" : "Checking…";
+  else if (busy) d = S.adb.want ? "Turning on…" : "Turning off…";
+  else if (a.enabled) d = a.tun ? `On, port ${a.port}. Only devices on your tailnet can connect.` : `On, port ${a.port}. Tailscale is down, so nothing can connect right now.`;
+  else if (a.exposed) d = `Off here, so port ${a.port} isn't limited to your tailnet.`;
+  else if (a.managed) d = `Turned on for port ${a.managed}, but adbd isn't listening there. Turn it off and on again.`;
+  else if (a.usbDebugging === false) d = "USB debugging is off. Turn it on in Developer options first: wireless ADB runs on the same switch.";
+  else d = "Off. adb only works over USB.";
+  const canOn = !!a && a.usbDebugging !== false;
+  const usable = !!a && !busy && (on || canOn);
+  $("#adbSw").innerHTML = `<div class="item"${a ? "" : ' aria-disabled="true"'}>
+    <div class="txt"><label class="t" for="sw-adb">ADB over Tailscale</label><span class="d">${esc(d)}</span></div>
+    <button class="switch" id="sw-adb" type="button" role="switch" data-act="adb-toggle" aria-checked="${on}"${busy ? ' aria-busy="true"' : ""}${usable ? "" : " disabled"}></button>
+  </div>`;
+
+  $("#adbPortRow").hidden = !a || on;
+  fill(port, String(a?.port && !a.managed ? a.port : 5555));
+  port.disabled = busy || !canOn;
+  port.setAttribute("aria-invalid", String(!!typed && !validPort(typed)));
+
+  const host = selfDNS();
+  const ip = self()?.TailscaleIPs?.find((x) => x.includes(".")) || self()?.TailscaleIPs?.[0];
+  const cmds = a?.enabled ? [host, ip].filter(Boolean).map((h) => `adb connect ${h.includes(":") ? `[${h}]` : h}:${a.port}`) : [];
+  $("#adbConn").innerHTML = cmds.length
+    ? `<div class="formblock adb-conn">
+        <span class="t">Connect from a computer on your tailnet</span>
+        ${cmds.map((c) => `<div class="cmd"><code class="mono">${esc(c)}</code><button class="iconbtn" type="button" data-copy="${esc(c)}" data-copy-label="command" aria-label="Copy ${esc(c)}">${icon("copy")}</button></div>`).join("")}
+        <span class="d">The first time a computer connects, this phone asks you to allow it.</span>
+      </div>`
+    : "";
+
+  const keys = a?.keys || [];
+  $("#adbKeysTitle").innerHTML = `Allowed computers <small>${keys.length || ""}</small>`;
+  const empty = $("#adbKeysEmpty");
+  empty.hidden = !!keys.length;
+  empty.innerHTML = !a ? `<b>${S.adb.err ? "Unavailable" : "Checking…"}</b>` : `<b>No computers allowed yet</b>When a computer connects over USB or Wi-Fi, this phone asks you to allow it, and it shows up here.`;
+  reconcile($("#adbKeys"), keys, (k) => k.id, () => Object.assign(document.createElement("div"), { className: "br ak-row" }), (el, k) => {
+    const kb = S.busy.has(`adb-revoke:${k.id}`);
+    const sig = JSON.stringify([k, kb]);
+    if (el._sig === sig) return;
+    el._sig = sig;
+    el.setAttribute("role", "listitem");
+    el.innerHTML = `<span class="ak-ic">${icon("key")}</span>
+      <span class="where"><b>${esc(k.name || "Unnamed key")}</b><small class="mono">${esc(k.id)}</small></span>
+      <button class="btn sm danger" type="button" data-act="adb-revoke" data-id="${esc(k.id)}" data-name="${esc(k.name || "")}"${kb ? ' aria-busy="true" disabled' : ""}>Revoke</button>`;
+  });
+}
+
+/* ----- tailscaled updates ----- */
+
+const RELEASE_API = "https://api.github.com/repos/anasfanani/tailscale-android-cli/releases/latest";
+
+async function loadUpdate() {
+  const r = await call(["update", "status"], { timeoutMs: 15000 });
+  if (!r.ok) return;
+  S.up.st = r;
+  if (r.running && !S.up.job) { S.up.job = true; pollUpdate(); }
+}
+
+/** Compare dotted version numbers: <0, 0, >0. */
+function cmpVer(a, b) {
+  const x = String(a).split("."), y = String(b).split(".");
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+async function checkUpdate() {
+  if (S.up.checking) return;
+  S.up.checking = true;
+  S.up.result = null;
+  renderSettings();
+  if (!S.up.st) await loadUpdate();
+  const arch = S.up.st?.arch;
+  let rel;
+  try {
+    const res = await fetch(RELEASE_API, { headers: { Accept: "application/vnd.github+json" }, cache: "no-store" });
+    if (res.status === 403 || res.status === 429) throw new Error("GitHub's rate limit for this network is used up. Try again in an hour.");
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
+    const j = await res.json();
+    const re = new RegExp(`^tailscale_([0-9][0-9.]*)_${arch}\\.tgz$`);
+    const asset = (j.assets || []).find((x) => re.test(x.name));
+    if (!asset) throw new Error(`The latest release (${j.tag_name || "?"}) has no build for this phone's CPU.`);
+    const sha = String(asset.digest || "").replace(/^sha256:/, "");
+    if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error("GitHub didn't list a checksum for that build, so it can't be verified.");
+    rel = { ver: asset.name.match(re)[1], url: asset.browser_download_url, sha, page: j.html_url, at: Date.now() };
+  } catch (e) {
+    rel = { err: e instanceof TypeError ? "Couldn't reach GitHub. Check this phone's internet connection." : String(e.message || e), at: Date.now() };
+  }
+  S.up.rel = rel;
+  S.up.checking = false;
+  renderSettings();
+}
+
+async function startUpdate(args, label) {
+  S.up.result = null;
+  const r = await act("update", () => call(["update", ...args], { timeoutMs: 20000 }), { quiet: true, quietErr: true });
+  if (r?.ok === false) {
+    S.up.result = { rc: 1, line: firstLine(r.output), label };
+    return renderSettings();
+  }
+  S.up.label = label;
+  S.up.job = true;
+  await loadUpdate();
+  pollUpdate();
+}
+
+async function pollUpdate() {
+  while (S.up.job) {
+    if (S.tab === "settings") renderSettings();
+    await new Promise((res) => setTimeout(res, 1500));
+    const r = await call(["update", "status"], { timeoutMs: 15000 });
+    if (!r.ok) continue; // the shell can hiccup while tailscaled restarts
+    S.up.st = r;
+    if (r.running) continue;
+    S.up.job = false;
+    const line = firstLine(r.log || "");
+    S.up.result = { rc: r.rc, line, label: S.up.label };
+    if (r.rc === 0) {
+      toast(line || "tailscaled updated");
+      S.up.result = null;
+    }
+  }
+  await refresh();
+}
+
+function updateItems(run) {
+  const u = S.up.st;
+  const cur = u?.current || S.data?.binary?.version || "";
+  const rel = S.up.rel;
+  const job = S.up.job || u?.running;
+  const lastLine = firstLine(u?.log || "");
+  const btn = (act, label, cls = "", extra = "") => `<button class="btn sm${cls}" type="button" data-act="${act}"${extra}>${label}</button>`;
+  let d, b = "";
+  if (!u) d = "Checking…";
+  else if (!u.arch) d = "There's no tailscaled build for this phone's CPU.";
+  else if (job) { d = lastLine || "Updating…"; b = btn("noop", "Updating", "", ' aria-busy="true" disabled'); }
+  else if (S.up.checking) { d = "Asking GitHub for the latest release…"; b = btn("update-check", "Check", "", ' aria-busy="true" disabled'); }
+  else if (!rel) { d = `New builds come from ${u.repo} on GitHub.`; b = btn("update-check", "Check"); }
+  else if (rel.err) { d = rel.err; b = btn("update-check", "Try again"); }
+  else if (cur && cmpVer(rel.ver, cur) > 0) { d = `tailscaled ${rel.ver} is out. You have ${cur}.`; b = btn("update-apply", `Update to ${esc(rel.ver)}`, " primary go"); }
+  else { d = `Up to date. ${rel.ver} is the latest release.`; b = btn("update-check", "Check again"); }
+  const busy = S.busy.has("update") || S.busy.has("daemon");
+  if (busy && !job) b = b.replace(/<button /, "<button disabled ");
+  let out = `<div class="item upd"><div class="txt"><span class="t">Updates</span><span class="d" aria-live="polite">${esc(d)}</span></div>${b}</div>`;
+  if (u?.previous && cur && u.previous !== cur && !job)
+    out += `<div class="item upd"><div class="txt"><span class="t">Previous version</span><span class="d">${esc(u.previous)} is kept in case the new one misbehaves.</span></div>${btn("update-rollback", `Go back to ${esc(u.previous)}`, "", busy ? " disabled" : "")}</div>`;
+  return out;
+}
+
+function renderUpdMsg() {
+  const r = S.up.result;
+  if (!r || S.up.job) return ($("#updMsg").innerHTML = "");
+  const t = r.rc === 2 ? (r.label === "rollback" ? "Going back didn't work" : "Update rolled back")
+    : r.rc === 3 ? "The update failed and the old tailscaled couldn't be put back"
+    : r.label === "rollback" ? "Couldn't go back to the previous version" : "The update didn't go through";
+  const more = r.rc === 3 ? `<div class="act"><button class="btn sm" type="button" data-act="logs">Logs</button></div>` : "";
+  $("#updMsg").innerHTML = `<div class="alert upd-alert" role="alert"><span class="glyph">${icon("alert")}</span><div class="msg"><b>${esc(t)}</b><span>${esc(r.line || "No details.")}${r.rc === 1 && !/nothing (was )?changed/i.test(r.line || "") ? " Nothing was changed." : ""}</span></div>${more}</div>`;
+}
+
 /* ----- settings ----- */
 
 function renderSettings() {
@@ -1009,12 +1215,17 @@ function renderSettings() {
 
   const run = running();
   const bin = S.data?.binary;
+  const upJob = S.up.job || !!S.up.st?.running;
+  const dBusy = S.busy.has("daemon") || upJob;
   $("#daemon").innerHTML = `${switchItem("autostart", p, mode)}
-    <div class="item"><div class="txt"><span class="t">tailscaled ${esc(bin?.version || "")}</span><span class="d">${run ? `Running${S.data?.daemon?.pid ? ` as PID ${S.data.daemon.pid}` : ""}${S.data?.daemon?.startedAt ? `, up ${F.span(Date.now() / 1000 - S.data.daemon.startedAt)}` : ""}` : "Stopped"}</span></div></div>
+    <div class="item"><div class="txt"><span class="t">tailscaled ${esc(bin?.version || "")}</span><span class="d">${upJob ? "Being replaced. It restarts on its own." : run ? `Running${S.data?.daemon?.pid ? ` as PID ${S.data.daemon.pid}` : ""}${S.data?.daemon?.startedAt ? `, up ${F.span(Date.now() / 1000 - S.data.daemon.startedAt)}` : ""}` : "Stopped"}</span></div></div>
     <div class="item"><div class="txt" style="display:flex;gap:8px">
-      ${run ? `<button class="btn sm" type="button" data-act="daemon:restart"${S.busy.has("daemon") ? " disabled" : ""}>Restart</button><button class="btn sm danger" type="button" data-act="daemon:stop"${S.busy.has("daemon") ? " disabled" : ""}>Stop</button>`
-        : `<button class="btn sm primary go" type="button" data-act="daemon:start"${S.busy.has("daemon") ? ' aria-busy="true" disabled' : ""}>Start</button>`}
-    </div></div>`;
+      ${run || upJob ? `<button class="btn sm" type="button" data-act="daemon:restart"${dBusy ? " disabled" : ""}>Restart</button><button class="btn sm danger" type="button" data-act="daemon:stop"${dBusy ? " disabled" : ""}>Stop</button>`
+        : `<button class="btn sm primary go" type="button" data-act="daemon:start"${dBusy ? ' aria-busy="true" disabled' : ""}>Start</button>`}
+    </div></div>
+    ${updateItems(run)}`;
+  renderUpdMsg();
+  renderAdb();
 
   $("#diag").innerHTML = `
     <button class="item tap" type="button" data-act="logs"><span class="txt"><span class="t">Logs</span><span class="d">Daemon output and service history</span></span>${icon("chevron")}</button>
@@ -1058,6 +1269,7 @@ function go(tab, push = true) {
   render();
   if (tab === "logs") loadLog();
   if (tab === "serve") loadServe().then(renderServe);
+  if (tab === "settings") Promise.all([loadAdb(), loadUpdate()]).then(() => { if (S.tab === "settings") renderSettings(); });
 }
 window.addEventListener("popstate", () => go(location.hash.slice(1) || "status", false));
 
@@ -1170,6 +1382,43 @@ document.addEventListener("click", async (e) => {
     case "serve-open": return openUrl(d.url);
     case "drive-add": return driveAdd();
     case "drive-rename": return driveRename(d.name);
+    case "adb-toggle": {
+      const on = t.getAttribute("aria-checked") !== "true";
+      if (!on) return adbSet(false);
+      const port = $("#adbPort").value.trim() || "5555";
+      if (!validPort(port)) return toast("Use a port from 1 to 65535");
+      delete $("#adbPort").dataset.dirty;
+      return adbSet(true, port);
+    }
+    case "adb-restrict": return adbSet(true, S.adb.st?.port || 5555);
+    case "adb-revoke": {
+      const who = d.name || "this computer";
+      if (!(await confirmDialog(`Revoke ${who}?`, "It has to be allowed on this phone again before it can use adb. Open adb sessions on every computer drop and reconnect.", "Revoke"))) return;
+      let gone = false;
+      const r = await act(`adb-revoke:${d.id}`, async () => {
+        const res = await call(["adb", "revoke", `--id=${d.id}`], { timeoutMs: 20000 });
+        for (let i = 0; i < 8 && !gone; i++) {
+          if (await loadAdb()) gone = !S.adb.st.keys.some((k) => k.id === d.id);
+          if (!gone) await new Promise((ok) => setTimeout(ok, 1000));
+        }
+        return res;
+      }, { quiet: true, quietErr: true });
+      toast(gone ? `Revoked ${who}` : r?.ok === false ? firstLine(r.output) : "That key is still allowed");
+      return renderSettings();
+    }
+    case "update-check": return checkUpdate();
+    case "update-apply": {
+      const rel = S.up.rel;
+      if (!rel?.url) return;
+      const cur = S.up.st?.current || "";
+      if (!(await confirmDialog(`Update tailscaled to ${rel.ver}?`, `Downloads the build from ${S.up.st?.repo || "GitHub"}, checks its SHA-256 against GitHub's, and restarts tailscaled. Anything connected over Tailscale, like SSH or ADB, drops for a few seconds.${cur ? ` ${cur} is kept so you can go back.` : ""}`, "Update"))) return;
+      return startUpdate(["apply", `--url=${rel.url}`, `--sha256=${rel.sha}`], "apply");
+    }
+    case "update-rollback": {
+      const prev = S.up.st?.previous;
+      if (!prev || !(await confirmDialog(`Go back to tailscaled ${prev}?`, "tailscaled restarts on the previous version. Anything connected over Tailscale drops for a few seconds. The current version is kept, so you can switch again.", "Go back"))) return;
+      return startUpdate(["rollback"], "rollback");
+    }
     case "drive-rm":
       return act(`drive:${d.name}`, () => call(["drive", "unshare", d.name], { timeoutMs: 20000 }), { ok: `Stopped sharing "${d.name}"` });
     case "logs": return go("logs");

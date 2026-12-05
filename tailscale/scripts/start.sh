@@ -55,5 +55,10 @@ rm -f "${TS_RUN_DIR}/login.pid" "${TS_RUN_DIR}/login.rc" 2>/dev/null # a login n
 module_version=$(bb awk -F'=' '!/^ *#/ && /^version=/ { print $2 }' "$TS_MOD_PROP" 2>/dev/null || true)
 log Info "Magisk Tailscaled version : ${module_version}."
 start_service
+# Wireless ADB over the tailnet, when it was on: firewall first, then adbd (see adb-tailnet).
+if [ -f "${TS_DIR}/adb-tailnet.port" ]; then
+  sh "$DIR/adb-tailnet" boot >>"${TS_RUN_LOG_FILE}" 2>&1 && log Info "Wireless ADB on the tailnet: on" ||
+    log Warning "Wireless ADB on the tailnet failed to start, left off."
+fi
 start_inotifyd
 exit 0

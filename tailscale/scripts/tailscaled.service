@@ -63,6 +63,8 @@ program(){
     if is_running; then return 0; fi
     if ! command -v "$program_name" > /dev/null 2>&1; then log Error "program not found: ${program_name}"; return 1; fi
     [ -f "${log_file}" ] && mv "${log_file}" "${log_file}.bak" # log for old output
+    # started from an adb shell: don't let the next adbd restart kill the daemon
+    leave_adbd_cgroup
     if [ -n "${pre_up}" ];then $pre_up  2>&1; fi
     # Detach into its own session when setsid exists, so the daemon survives the caller
     # (adb shell, WebUI exec) going away.

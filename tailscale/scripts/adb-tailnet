@@ -1,0 +1,188 @@
+#!/system/bin/sh
+# ADB over the tailnet only.
+#
+#   adb-tailnet on [port] | off | status | boot | check
+#
+# adbd's TCP mode (service.adb.tcp.port) listens on every interface and can't be bound to one
+# address, so the port is firewalled first: a `ts_adb` chain (IPv4 and IPv6) lets the port in
+# from loopback and the Tailscale interface and drops it everywhere else. The firewall goes up
+# before adbd starts listening and comes down only after it has stopped, so the port is never
+# open on Wi-Fi or mobile data, even for a moment.
+#
+# The port lives in a service.* property, which doesn't survive a reboot; `boot` (run from
+# start.sh) re-applies it when the flag file exists. A reboot with the module disabled therefore
+# leaves wireless ADB off.
+
+DIR=$(dirname "$(realpath "$0" 2>/dev/null || echo "$0")")
+# shellcheck source=../settings.sh
+. "$DIR"/../settings.sh
+set +e
+umask 077
+
+ADB_PORT_FILE="${TS_DIR}/adb-tailnet.port"
+CHAIN=ts_adb
+TUN=tailscale0
+
+is_port() {
+  case "$1" in '' | *[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 5 ] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+ipt() {
+  for t in iptables ip6tables; do
+    command -v "$t" >/dev/null 2>&1 || continue
+    "$t" -w "$@" 2>/dev/null || "$t" "$@" 2>/dev/null || return 1
+  done
+}
+
+# hooked_ports: ports whose INPUT rule jumps to the chain (IPv4 table).
+hooked_ports() {
+  iptables -w -S INPUT 2>/dev/null | sed -n "s/.*--dport \([0-9]*\) .*-j ${CHAIN}\$/\1/p"
+}
+
+fw_unhook_all() {
+  for t in iptables ip6tables; do
+    command -v "$t" >/dev/null 2>&1 || continue
+    "$t" -w -S INPUT 2>/dev/null | grep -- "-j ${CHAIN}\$" | sed 's/^-A /-D /' |
+      while IFS= read -r rule; do
+        # shellcheck disable=SC2086 # the rule is iptables' own -S output, split on purpose
+        "$t" -w $rule 2>/dev/null
+      done
+  done
+}
+
+fw_up() {
+  port=$1
+  for t in iptables ip6tables; do
+    command -v "$t" >/dev/null 2>&1 || { [ "$t" = iptables ] && return 1; continue; }
+    "$t" -w -N "$CHAIN" 2>/dev/null
+    "$t" -w -F "$CHAIN" || return 1
+    "$t" -w -A "$CHAIN" -i lo -j RETURN || return 1
+    "$t" -w -A "$CHAIN" -i "$TUN" -j RETURN || return 1
+    "$t" -w -A "$CHAIN" -j DROP || return 1
+  done
+  # hook only this port: drop hooks for any previous port first
+  for p in $(hooked_ports); do
+    [ "$p" = "$port" ] && continue
+    ipt -D INPUT -p tcp --dport "$p" -j "$CHAIN"
+  done
+  for t in iptables ip6tables; do
+    command -v "$t" >/dev/null 2>&1 || continue
+    "$t" -w -C INPUT -p tcp --dport "$port" -j "$CHAIN" 2>/dev/null ||
+      "$t" -w -I INPUT 1 -p tcp --dport "$port" -j "$CHAIN" || return 1
+  done
+}
+
+fw_down() {
+  fw_unhook_all
+  for t in iptables ip6tables; do
+    command -v "$t" >/dev/null 2>&1 || continue
+    "$t" -w -F "$CHAIN" 2>/dev/null
+    "$t" -w -X "$CHAIN" 2>/dev/null
+  done
+  return 0
+}
+
+# fw_ok PORT: the port is hooked to a chain that ends in DROP, in both families.
+fw_ok() {
+  for t in iptables ip6tables; do
+    command -v "$t" >/dev/null 2>&1 || { [ "$t" = iptables ] && return 1; continue; }
+    "$t" -w -C INPUT -p tcp --dport "$1" -j "$CHAIN" 2>/dev/null || return 1
+    "$t" -w -C "$CHAIN" -j DROP 2>/dev/null || return 1
+  done
+}
+
+# init stops and starts adbd itself. `stop adbd; start adbd` would never reach the start when
+# run from an adb shell: stopping adbd kills everything it started, this script included.
+# From an adb shell (or over wireless ADB) the session still drops here: `on` has done
+# everything by then, and `off` leaves adbd's cgroup first (leave_adbd) to finish the firewall.
+restart_adbd() {
+  setprop ctl.restart adbd
+}
+
+listen_port() {
+  p=$(getprop service.adb.tcp.port)
+  [ -z "$p" ] && p=$(getprop persist.adb.tcp.port)
+  is_port "$p" && echo "$p"
+}
+
+# leave_adbd: `off` must outlive the adbd restart to take the firewall down, so leave adbd's
+# cgroup (see settings.sh). Output goes nowhere afterwards: the adb session is about to close.
+leave_adbd() {
+  leave_adbd_cgroup
+  trap '' HUP PIPE
+  exec </dev/null >/dev/null 2>&1
+}
+
+# is_listening PORT: something listens on TCP PORT (IPv4 or IPv6).
+is_listening() {
+  hex=$(printf '%04X' "$1")
+  awk -v p=":$hex" 'NR > 1 && $4 == "0A" && substr($2, length($2) - 4) == p { f = 1 } END { exit !f }' \
+    /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+die() {
+  echo "adb-tailnet: $*" >&2
+  exit 1
+}
+
+case "$1" in
+  on)
+    port=${2:-5555}
+    is_port "$port" || die "invalid port: $port"
+    fw_up "$port" || { fw_down; die "could not set up the firewall (iptables)"; }
+    fw_ok "$port" || { fw_down; die "firewall check failed; not enabling"; }
+    # flushed: a power cut right after `on` must not leave an empty file (boot would ignore it)
+    echo "$port" >"$ADB_PORT_FILE.tmp" && chmod 600 "$ADB_PORT_FILE.tmp" && mv -f "$ADB_PORT_FILE.tmp" "$ADB_PORT_FILE"
+    sync
+    if [ "$(getprop service.adb.tcp.port)" != "$port" ] || [ "$(getprop init.svc.adbd)" != running ]; then
+      setprop service.adb.tcp.port "$port"
+      restart_adbd
+    fi
+    ;;
+  off)
+    old=$(listen_port)
+    rm -f "$ADB_PORT_FILE"
+    sync
+    # -1 rather than empty: adbd would fall back to persist.adb.tcp.port when it's empty.
+    setprop service.adb.tcp.port -1
+    leave_adbd
+    restart_adbd
+    # keep the firewall until adbd has let go of the port
+    i=0
+    while [ -n "$old" ] && [ "$i" -lt 20 ] && is_listening "$old"; do
+      sleep 0.5
+      i=$((i + 1))
+    done
+    fw_down
+    ;;
+  boot)
+    [ -f "$ADB_PORT_FILE" ] || exit 0
+    port=$(cat "$ADB_PORT_FILE" 2>/dev/null)
+    is_port "$port" || exit 0
+    exec sh "$0" on "$port"
+    ;;
+  check)
+    # re-assert the firewall when wireless ADB is ours and on (netd can flush INPUT)
+    [ -f "$ADB_PORT_FILE" ] || exit 0
+    port=$(cat "$ADB_PORT_FILE" 2>/dev/null)
+    is_port "$port" || exit 0
+    fw_ok "$port" || fw_up "$port"
+    ;;
+  status)
+    # key=value lines, for webui.sh
+    port=$(listen_port)
+    echo "listening=$port"
+    echo "managed=$(cat "$ADB_PORT_FILE" 2>/dev/null)"
+    echo "adbd=$(getprop init.svc.adbd)"
+    echo "usb_debugging=$(settings get global adb_enabled 2>/dev/null)"
+    echo "persist_port=$(getprop persist.adb.tcp.port)"
+    if [ -n "$port" ] && fw_ok "$port"; then echo "firewall=1"; else echo "firewall=0"; fi
+    echo "tun=$(ip link show "$TUN" >/dev/null 2>&1 && echo 1 || echo 0)"
+    ;;
+  *)
+    echo "usage: adb-tailnet on [port] | off | status | boot | check" >&2
+    exit 2
+    ;;
+esac
+exit 0

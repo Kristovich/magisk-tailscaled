@@ -81,8 +81,23 @@
         <h2 class="sec">This device</h2>
         <div id="device"></div>
 
+        <h2 class="sec">Wireless ADB</h2>
+        <p class="hint">Use adb from your computers over Tailscale. The port stays closed on Wi-Fi and mobile data.</p>
+        <div id="adbAlert"></div>
+        <div class="list">
+          <div id="adbSw"></div>
+          <div class="item" id="adbPortRow" hidden><div class="txt"><label class="t" for="adbPort">Port</label><span class="d">Takes effect when you turn it on. adb uses 5555 unless told otherwise.</span></div><input class="input mono adb-port" id="adbPort" data-field="adbport" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="5555"></div>
+        </div>
+        <div id="adbConn"></div>
+        <h2 class="sec" id="adbKeysTitle">Allowed computers</h2>
+        <div class="board">
+          <div id="adbKeys" role="list"></div>
+          <div class="empty" id="adbKeysEmpty" hidden></div>
+        </div>
+
         <h2 class="sec">Daemon</h2>
         <div class="list" id="daemon"></div>
+        <div id="updMsg"></div>
 
         <h2 class="sec">Diagnostics</h2>
         <div class="list" id="diag"></div>

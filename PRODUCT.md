@@ -37,7 +37,7 @@ Unlike the official Tailscale app, this drives a root daemon that coexists with 
 - Data source: `tailscale status --json` and `tailscale debug prefs`, embedded raw in `webui.sh state`.
 - Host APIs: `ksu.exec`, `ksu.toast`, `ksu.moduleInfo`. WebUI X adds `/internal/colors.css` (Material You tokens) and `/internal/insets.css`. KernelSU's own WebUI may not provide those files, so the page needs its own fallbacks.
 - No network fetches from the page and no external fonts or CDNs. It runs offline on the device.
-- Binaries are arm/arm64 only. Tailscale version comes from anasfanani/tailscale-android-cli (currently 1.98.8).
+- Binaries are arm/arm64 only (releases also carry amd64 for emulators). Tailscale version comes from Kristovich/tailscale-android-cli (fork of anasfanani's, follows stable Tailscale releases daily; 1.106 at the time of writing).
 - Module id `magisk-tailscaled` is fixed (in-place upgrades keep `tailscaled.state`).
 
 ## Brand Commitments

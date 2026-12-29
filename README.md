@@ -64,8 +64,8 @@ open on every network. Also usable from a root shell: `sh /data/adb/tailscale/sc
 on [port] | off | status`.
 
 Updates: the page looks up the latest release of
-[anasfanani/tailscale-android-cli](https://github.com/anasfanani/tailscale-android-cli) (the
-same builds the installer uses) and installs it only when the download's SHA-256 matches the one
+[Kristovich/tailscale-android-cli](https://github.com/Kristovich/tailscale-android-cli) (the
+same builds the installer uses; a daily job there builds each new stable Tailscale release) and installs it only when the download's SHA-256 matches the one
 GitHub lists. If the new tailscaled doesn't start, the old one is put back; the previous version
 is kept so you can go back to it.
 
@@ -84,8 +84,8 @@ All WebUI actions go through `/data/adb/tailscale/scripts/webui.sh`
 
 - Daemon: `tailscaled -no-logs-no-support` in kernel TUN mode (`tailscale0`), set by
   `TS_DAEMON_CMD` in `/data/adb/tailscale/settings.sh`.
-- The bundled build of [tailscale-android-cli](https://github.com/anasfanani/tailscale-android-cli)
-  uses `/data/adb/tailscale/` for its state (`tailscaled.state`), socket (`tailscaled.sock`),
+- The bundled build of [tailscale-android-cli](https://github.com/Kristovich/tailscale-android-cli)
+  (anasfanani's Android patch, ported to current Tailscale releases) uses `/data/adb/tailscale/` for its state (`tailscaled.state`), socket (`tailscaled.sock`),
   certs and DERP map cache. `tailscale` is a symlink to `tailscaled`.
 - Logs: `/data/adb/tailscale/run/tailscaled.log` (daemon, previous run in `.bak`) and
   `/data/adb/tailscale/run/runs.log` (service script).
@@ -150,7 +150,8 @@ see [upstream issues](https://github.com/anasfanani/Magisk-Tailscaled/issues) an
 ## Credits
 
 - [Anas Fanani (anasfanani)](https://github.com/anasfanani): original author of Magisk-Tailscaled
-  and of the tailscale-android-cli build used here.
+  and of the tailscale-android-cli Android patch (ported to newer Tailscale releases in
+  [Kristovich/tailscale-android-cli](https://github.com/Kristovich/tailscale-android-cli)).
 - [Tailscale Inc & AUTHORS](https://github.com/tailscale/tailscale): Tailscale.
 - [John Wu & Authors](https://github.com/topjohnwu/Magisk): Magisk.
 - [jq-build-for-android](https://github.com/theshoqanebi/jq-build-for-android): jq for Android.

@@ -689,7 +689,7 @@ cmd_adb() {
 # ---------------------------------------------------------------- tailscaled updates
 
 # Binaries come from the same place the installer gets them.
-TS_BIN_REPO="anasfanani/tailscale-android-cli"
+TS_BIN_REPO="Kristovich/tailscale-android-cli"
 TS_BIN="${TS_DIR}/bin/tailscaled"
 UPDATE_DIR="${TS_DIR}/update" # staging + the previous binary; outside bin/ (the installer links all of bin/ into system/bin)
 # Each copy is named tailscaled in its own directory: this build of tailscaled creates a
@@ -704,6 +704,7 @@ ts_arch() {
   case "$(getprop ro.product.cpu.abi)" in
     arm64*) echo arm64 ;;
     armeabi*) echo arm ;;
+    x86_64*) echo amd64 ;; # emulators; the installer itself is arm/arm64 only
   esac
 }
 

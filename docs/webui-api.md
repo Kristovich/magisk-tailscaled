@@ -256,10 +256,10 @@ peer: tailnet `adb connect 100.64.0.2:5555` works; the same port through the emu
 restarts; persistence across `adb reboot` with the firewall up before the port opens.
 
 ### `update status|apply|rollback` (JSON) — replace the tailscaled binary
-Binaries come from `anasfanani/tailscale-android-cli` releases (as in the installer), asset
+Binaries come from `Kristovich/tailscale-android-cli` releases (as in the installer), asset
 `tailscale_<ver>_<arch>.tgz` holding one `tailscaled`; arch from `ro.product.cpu.abi`
-(`arm64*` → arm64, `armeabi*` → arm, anything else → none). The page looks up
-`https://api.github.com/repos/anasfanani/tailscale-android-cli/releases/latest` itself (the
+(`arm64*` → arm64, `armeabi*` → arm, `x86_64*` → amd64 (emulators), anything else → none). The page looks up
+`https://api.github.com/repos/Kristovich/tailscale-android-cli/releases/latest` itself (the
 WebView validates TLS; busybox wget doesn't; GitHub allows CORS) and passes the asset URL and
 the asset's `digest` (`sha256:<hex>`). The shell downloads (curl if present, else wget, else
 busybox wget) and installs only if the sha256 matches.
@@ -272,7 +272,7 @@ busybox wget) and installs only if the sha256 matches.
   line is the outcome sentence.
 - `update apply --url=URL --sha256=HEX` → starts a detached job (`_update_run`), replies
   `{"ok":true,"output":"started"}`. URL must be exactly
-  `https://github.com/anasfanani/tailscale-android-cli/releases/download/<tag>/tailscale_<ver>_<arch>.tgz`
+  `https://github.com/Kristovich/tailscale-android-cli/releases/download/<tag>/tailscale_<ver>_<arch>.tgz`
   for this phone's arch; HEX 64 lowercase hex. The job: download → sha256 → extract
   `tailscaled` → `--version` must equal `<ver>` (catches wrong-arch binaries) → copy the
   current binary to `update/prev/` → stop the daemon if running → atomic rename into `bin/`
@@ -281,7 +281,7 @@ busybox wget) and installs only if the sha256 matches.
   that was stopped stays stopped.
 - `update rollback` → same job with the kept copy; afterwards the replaced binary becomes the
   kept copy, so it can go forward again.
-- Refusals: `no tailscaled build for this CPU (x86_64)`, `invalid --url (…)`, `invalid --sha256`,
+- Refusals: `no tailscaled build for this CPU (<abi>)`, `invalid --url (…)`, `invalid --sha256`,
   `an update is already running`, `no previous version to go back to`.
 
 Each copy is named `tailscaled` in its own directory: this build creates a

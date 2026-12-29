@@ -1063,7 +1063,7 @@ function renderAdb() {
 
 /* ----- tailscaled updates ----- */
 
-const RELEASE_API = "https://api.github.com/repos/anasfanani/tailscale-android-cli/releases/latest";
+const RELEASE_API = "https://api.github.com/repos/Kristovich/tailscale-android-cli/releases/latest";
 
 async function loadUpdate() {
   const r = await call(["update", "status"], { timeoutMs: 15000 });
